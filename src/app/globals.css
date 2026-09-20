@@ -1,26 +1,66 @@
 @import "tailwindcss";
 
+/*
+ * Dark, slightly grim, pixel-adjacent. Deliberately not cute.
+ * A 13-year-old reading below grade level will read a soft pastel UI as "this is for
+ * little kids" before he reads a single question.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #0d0f14;
+  --bg-panel: #161a23;
+  --bg-raised: #1e2430;
+  --border: #2c3444;
+  --text: #e5e9f0;
+  --text-dim: #8b96ab;
+  --accent: #f59e0b;
+  --accent-dim: #78350f;
+  --good: #4ade80;
+  --bad: #f87171;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-bg: var(--bg);
+  --color-panel: var(--bg-panel);
+  --color-raised: var(--bg-raised);
+  --color-edge: var(--border);
+  --color-ink: var(--text);
+  --color-dim: var(--text-dim);
+  --color-accent: var(--accent);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Reading passages and question stems get a serif face at a generous size and line
+   height. This is not decoration: line spacing and measure materially affect how a
+   struggling reader tracks across a line. */
+.reading {
+  font-family: ui-serif, Georgia, "Times New Roman", serif;
+  font-size: 1.125rem;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+.shake { animation: shake 0.25s ease-in-out; }
+
+@keyframes pop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+.pop { animation: pop 0.2s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .shake, .pop { animation: none; }
 }

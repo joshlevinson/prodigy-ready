@@ -1,0 +1,219 @@
+// PORTABILITY CONTRACT (see plan): this schema must migrate to Postgres/Supabase by
+// changing `provider` and regenerating the initial migration. That only stays true if:
+//   - every PK is a cuid() String, never autoincrement()
+//   - no Json columns and no native enums (SQLite supports neither) — structured payloads
+//     are String, parsed through Zod at the repo boundary in src/server/repo/
+//   - every timestamp is DateTime, never an epoch Int
+// Breaking any of those turns a 20-minute migration into a rewrite.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// A kid. Multi-profile from day one so siblings don't share progress.
+model Profile {
+  id          String   @id @default(cuid())
+  displayName String
+  avatarKey   String   @default("wanderer")
+  createdAt   DateTime @default(now())
+
+  character   Character?
+  attempts    Attempt[]
+  skillStates SkillState[]
+  itemStates  ItemState[]
+  companions  Companion[]
+  battles     Battle[]
+}
+
+/// The skill taxonomy is the spine of the whole system: content generation targets it,
+/// the adaptive engine tracks ability per skill, the dashboard reports on it.
+model Skill {
+  id     String @id @default(cuid())
+  code   String @unique // e.g. "vocab.context-clues"
+  domain String // vocab | comprehension | grammar | inference
+  name   String
+  blurb  String
+
+  /// Grade band this skill is introduced at (3-8). Seeds item difficulty.
+  targetBand Int
+
+  items       Item[]
+  skillStates SkillState[]
+
+  @@index([domain])
+}
+
+/// Hi-lo reading passage: 8th-grade subject matter at a 4th-6th grade readability target.
+/// A passage is a dungeon, not a question — see plan.
+model Passage {
+  id     String @id @default(cuid())
+  title  String
+  topic  String
+  body   String
+
+  targetBand      Int
+  wordCount       Int
+  readabilityFk   Float // Flesch-Kincaid grade level, measured at validation time
+  readabilityFog  Float // Gunning Fog index (catches choppy-but-dense text FK misses)
+
+  status    String   @default("approved") // draft | approved | rejected
+  source    String   @default("claude") // claude | human
+  createdAt DateTime @default(now())
+
+  items   Item[]
+  battles Battle[]
+
+  @@index([status, targetBand])
+}
+
+/// One question. `payload` is a JSON string whose shape depends on `type`; it carries the
+/// stem, options, correct index, the `teach` reteach line, and per-distractor rationale.
+/// Always read it through the Zod union in src/server/repo/items.ts — never JSON.parse raw.
+model Item {
+  id        String   @id @default(cuid())
+  skillId   String
+  passageId String?
+  type      String // mcq4 | cloze | order
+  payload   String
+
+  /// Elo-style difficulty on a logit scale, roughly -3..+3. Seeded from the band the item
+  /// was generated for, then drifts slowly from real responses (Ki = 0.02).
+  difficulty Float
+  seedBand   Int
+
+  status      String   @default("draft") // draft | approved | rejected
+  rejectCode  String?
+  source      String   @default("claude")
+  createdAt   DateTime @default(now())
+
+  skill   Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  passage Passage? @relation(fields: [passageId], references: [id], onDelete: Cascade)
+
+  attempts   Attempt[]
+  itemStates ItemState[]
+
+  @@index([skillId, status, difficulty])
+  @@index([passageId])
+}
+
+/// Every answer ever given. Append-only; the engine derives everything else from this.
+model Attempt {
+  id          String   @id @default(cuid())
+  profileId   String
+  itemId      String
+  battleId    String?
+  correct     Boolean
+  choiceIndex Int
+  /// True when this was the second attempt after a hint — scored, but at half credit.
+  afterHint   Boolean  @default(false)
+  msElapsed   Int
+  createdAt   DateTime @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  item    Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  battle  Battle? @relation(fields: [battleId], references: [id], onDelete: SetNull)
+
+  @@index([profileId, createdAt])
+  @@index([profileId, itemId])
+}
+
+/// Estimated ability (theta) per skill, updated online after every answer.
+model SkillState {
+  id           String   @id @default(cuid())
+  profileId    String
+  skillId      String
+  theta        Float    @default(-0.75) // seeded ~grade 4
+  attemptCount Int      @default(0)
+  lastSeenAt   DateTime?
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  skill   Skill   @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, skillId])
+}
+
+/// Per-item spaced-repetition state. Missed items come back on 1d/3d/7d/21d.
+model ItemState {
+  id                 String    @id @default(cuid())
+  profileId          String
+  itemId             String
+  timesSeen          Int       @default(0)
+  consecutiveCorrect Int       @default(0)
+  lastSeenAt         DateTime?
+  nextDueAt          DateTime?
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  item    Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, itemId])
+  @@index([profileId, nextDueAt])
+}
+
+model Character {
+  id            String @id @default(cuid())
+  profileId     String @unique
+  level         Int    @default(1)
+  xp            Int    @default(0)
+  gold          Int    @default(0)
+  hp            Int    @default(40)
+  maxHp         Int    @default(40)
+  /// Comma-separated gear keys. Deliberately not JSON — see portability contract.
+  equipped      String @default("")
+  currentZoneId String?
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  zone    Zone?   @relation(fields: [currentZoneId], references: [id], onDelete: SetNull)
+}
+
+model Companion {
+  id         String   @id @default(cuid())
+  profileId  String
+  speciesKey String
+  nickname   String
+  level      Int      @default(1)
+  caughtAt   DateTime @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+}
+
+model Zone {
+  id            String @id @default(cuid())
+  key           String @unique
+  name          String
+  /// Zone names are flavor, never grade labels. See the dignity constraint in the plan.
+  requiredLevel Int    @default(1)
+  /// Comma-separated skill domains this zone draws encounters from.
+  domains       String
+  tilemapKey    String
+
+  characters Character[]
+  battles    Battle[]
+}
+
+model Battle {
+  id        String    @id @default(cuid())
+  profileId String
+  zoneId    String?
+  passageId String?
+  enemyKey  String
+  /// Serialized battle state (hp, streak, turn queue). JSON string; Zod-parsed on read.
+  state     String
+  outcome   String? // won | fled | lost
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  profile  Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  zone     Zone?    @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  passage  Passage? @relation(fields: [passageId], references: [id], onDelete: SetNull)
+  attempts Attempt[]
+
+  @@index([profileId, startedAt])
+}
