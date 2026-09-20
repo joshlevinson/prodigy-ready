@@ -26,9 +26,11 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",
     "@prisma/client": "^6.19.3",
+    "@xstate/react": "^6.1.0",
     "next": "16.3.5",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "xstate": "^5.33.2",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -36,6 +38,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@xstate/graph": "^3.0.4",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
     "prisma": "^6.19.3",

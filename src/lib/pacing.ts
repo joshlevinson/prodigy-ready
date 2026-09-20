@@ -49,28 +49,8 @@ export function scale(ms: number): number {
   return Math.round(ms * SCALE[speed]);
 }
 
-/**
- * The beat durations, in one place so the rhythm of a turn can be read and tuned without
- * hunting through the component. These are pre-scaling.
- */
-export const BEAT = {
-  /** The answer lands. Nothing moves — he reads whether he got it. */
-  answerSettles: 550,
-  /** "Emberhound uses Ember Bolt" */
-  announce: 600,
-  /** Projectile flies, impact lands, number floats, bar drains. */
-  strike: 750,
-  /** Silence, so the hit has somewhere to land. */
-  hold: 400,
-  /** "Super effective" — only on a strong hit. */
-  callout: 450,
-  /** "Jelly lashes back" */
-  announceEnemy: 500,
-  /** The enemy's hit resolving. */
-  enemyStrike: 600,
-  /** Silence before control returns. */
-  holdShort: 350,
-} as const;
+// Beat durations now live with the timeline that uses them, in
+// src/server/engine/turnTimeline.ts — they are part of the turn's data, not of the clock.
 
 /**
  * A skippable wait.
