@@ -20,7 +20,8 @@
     "content:import": "tsx scripts/generate/import.ts",
     "content:report": "tsx scripts/generate/report.ts",
     "content:fixtures": "tsx scripts/generate/import-fixtures.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "sim:battle": "tsx scripts/simulate-battle.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",

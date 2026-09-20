@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { nextQuestion } from "@/server/repo/practice";
+import { zoneFor } from "@/content/zones";
 
 export async function POST(req: Request) {
   const body = await req.json();
@@ -8,10 +9,12 @@ export async function POST(req: Request) {
 
   const exclude: string[] = Array.isArray(body?.excludeItemIds) ? body.excludeItemIds : [];
 
-  const q = await nextQuestion(profileId, {
-    excludeItemIds: exclude,
-    domains: Array.isArray(body?.domains) ? body.domains : undefined,
-  });
+  // A zone IS a reading strand, so the zone the player chose decides which domain the
+  // questions come from. The adaptive engine then steers difficulty within it.
+  const zoneKey = body?.zoneKey ? String(body.zoneKey) : null;
+  const domains = zoneKey ? [zoneFor(zoneKey).domain] : undefined;
+
+  const q = await nextQuestion(profileId, { excludeItemIds: exclude, domains });
 
   if (!q) {
     // Ran out of unseen items this session. Not an error — the bank is just small.

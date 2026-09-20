@@ -5,6 +5,7 @@ import {
   checkItem, findDuplicates, positionHistogram, balancePositions,
 } from "../../scripts/generate/checks";
 import { SKILL_BY_CODE } from "../../src/content/skills";
+import { ZONES } from "../../src/content/zones";
 
 /**
  * The starter bank is the quality reference generated items get compared against, so it
@@ -49,6 +50,22 @@ describe("starter item bank", () => {
         if (i === f.item.correctIndex) return;
         expect(r.length, `${f.skillCode} rationale ${i} too thin: "${r}"`).toBeGreaterThan(20);
       });
+    }
+  });
+
+  it("gives every zone enough items to actually be playable", () => {
+    // This is the check that was missing. Adding the `foundations` domain created a
+    // starting zone with zero questions in it: the first thing anyone saw on entering the
+    // game was "you have cleared every question in this zone". A zone with no content is
+    // not a content gap, it is a broken door.
+    for (const zone of ZONES) {
+      const items = STARTER_ITEMS.filter(
+        (f) => SKILL_BY_CODE.get(f.skillCode)?.domain === zone.domain,
+      );
+      expect(
+        items.length,
+        `zone "${zone.name}" (${zone.domain}) has ${items.length} items — it will open empty`,
+      ).toBeGreaterThanOrEqual(6);
     }
   });
 

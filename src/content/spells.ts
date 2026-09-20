@@ -1,0 +1,141 @@
+/**
+ * Spells and the Focus economy.
+ *
+ * Focus is what turns "answer the question" back into a decision. Every correct answer
+ * banks Focus; spells spend it. Cheap now versus strong later is a real choice that has to
+ * be made BEFORE the question appears — which is also what keeps the question screen quiet.
+ *
+ * Strike costs 0 and is always available, so there is no state where nothing is castable.
+ * That matters more than it sounds: a softlock in a learning game reads to a struggling
+ * reader as "I broke it", which is the exact feeling this whole project exists to avoid.
+ */
+
+import { ELEMENT_META, type Element } from "./elements";
+
+export const FOCUS_START = 2;
+export const FOCUS_MAX = 10;
+/** Banked for a clean answer, a hinted one, and a miss. */
+export const FOCUS_ON_CORRECT = 2;
+export const FOCUS_ON_HINTED = 1;
+export const FOCUS_ON_MISS = 0;
+
+export type SpellKind = "strike" | "elemental" | "heavy" | "snare" | "guard";
+
+export interface Spell {
+  key: string;
+  name: string;
+  /** null = untyped, always neutral effectiveness. */
+  element: Element | null;
+  kind: SpellKind;
+  focusCost: number;
+  /** Multiplier on the caster's attack stat. */
+  power: number;
+  blurb: string;
+}
+
+/** Always available, always affordable. The floor of the action list. */
+export const STRIKE: Spell = {
+  key: "strike",
+  name: "Strike",
+  element: null,
+  kind: "strike",
+  focusCost: 0,
+  power: 1,
+  blurb: "A plain hit. Costs nothing.",
+};
+
+/**
+ * Catching costs Focus, so collecting competes with damage rather than being free.
+ *
+ * Priced at 2, not 3: at 3 the catch window opened while the player was always mid-spend
+ * and the Snare was never actually affordable. The real tension is meant to be "I might
+ * kill the thing I want", not "I can never afford to try".
+ */
+export const SNARE: Spell = {
+  key: "snare",
+  name: "Snare",
+  element: null,
+  kind: "snare",
+  focusCost: 2,
+  power: 0,
+  blurb: "Try to catch a weakened creature.",
+};
+
+export const GUARD: Spell = {
+  key: "guard",
+  name: "Guard",
+  element: null,
+  kind: "guard",
+  focusCost: 1,
+  power: 0,
+  blurb: "Halve the next hit you take.",
+};
+
+/**
+ * Each element gets a cheap attack and an expensive one. The expensive one is the reason to
+ * ever hold Focus back instead of spending every turn.
+ */
+function elementalSpells(element: Element): Spell[] {
+  const meta = ELEMENT_META[element];
+  return [
+    {
+      key: `${element}-bolt`,
+      name: `${meta.name} Bolt`,
+      element,
+      kind: "elemental",
+      focusCost: 2,
+      power: 1.6,
+      blurb: `A quick ${meta.name.toLowerCase()} hit.`,
+    },
+    {
+      key: `${element}-surge`,
+      name: `${meta.verb}`,
+      element,
+      kind: "heavy",
+      focusCost: 5,
+      power: 3.2,
+      blurb: `Costly. Devastating against the right target.`,
+    },
+  ];
+}
+
+export const SPELLS: Spell[] = [
+  STRIKE,
+  GUARD,
+  SNARE,
+  ...(["ember", "frost", "ooze", "bone", "storm"] as Element[]).flatMap(elementalSpells),
+];
+
+export const SPELL_BY_KEY = new Map(SPELLS.map((s) => [s.key, s]));
+
+export function spellFor(key: string): Spell {
+  const s = SPELL_BY_KEY.get(key);
+  if (!s) throw new Error(`unknown spell: ${key}`);
+  return s;
+}
+
+/**
+ * The spellbook for a team: universal actions plus the elemental spells each creature
+ * brings. This is what makes team composition matter — your elemental coverage IS your
+ * roster, which is what makes catching things mechanically meaningful.
+ */
+export function spellbookFor(teamElements: readonly Element[]): Spell[] {
+  const unique = [...new Set(teamElements)];
+  const elemental = unique.flatMap((e) =>
+    SPELLS.filter((s) => s.element === e).sort((a, b) => a.focusCost - b.focusCost),
+  );
+  // SNARE must be here. It is gated at the battle layer by enemy health (availableSpells
+  // hides it until the target is weak enough), but leaving it out of the book entirely
+  // made the Snare button unrenderable and the whole collection loop dead — with every
+  // unit test still green, because they called chooseSpell("snare") directly.
+  return [STRIKE, ...elemental, GUARD, SNARE];
+}
+
+export function canAfford(spell: Spell, focus: number): boolean {
+  return focus >= spell.focusCost;
+}
+
+export function focusGain(correct: boolean, afterHint: boolean): number {
+  if (!correct) return FOCUS_ON_MISS;
+  return afterHint ? FOCUS_ON_HINTED : FOCUS_ON_CORRECT;
+}

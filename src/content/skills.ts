@@ -9,7 +9,22 @@
  * difficulty of items generated for it. It is never shown to the player.
  */
 
-export type Domain = "vocab" | "comprehension" | "grammar" | "inference";
+/**
+ * Five domains, one per world zone, matching how reading standards (and iReady) actually
+ * carve up the subject. Splitting comprehension by TEXT TYPE rather than by sub-skill is
+ * the important part: "find the main idea" is a different job in a story than in an
+ * article, and they are taught and tested separately.
+ *
+ * Simplification worth naming: a few skills (summarising, cause and effect) genuinely apply
+ * to both text types and are filed under the one where they're most characteristically
+ * assessed, rather than duplicated. The zone decides which passages they're practised on.
+ */
+export type Domain =
+  | "foundations"
+  | "vocab"
+  | "conventions"
+  | "literature"
+  | "informational";
 
 export interface SkillDef {
   code: string;
@@ -21,14 +36,61 @@ export interface SkillDef {
   bands: number[];
 }
 
+/** Player-facing names. Never a grade level, never the word "remedial". */
 export const DOMAIN_LABELS: Record<Domain, string> = {
+  foundations: "Wordbreaking",
   vocab: "Word Craft",
-  comprehension: "Deep Reading",
-  grammar: "Sentence Forge",
-  inference: "Hidden Meaning",
+  conventions: "Sentence Forge",
+  literature: "Storylore",
+  informational: "Truthseeking",
 };
 
 export const SKILLS: SkillDef[] = [
+  // ---- Foundations: decoding ---------------------------------------------------
+  // New in the zone redesign. For a reader four years behind, decoding is frequently the
+  // actual bottleneck — and the previous taxonomy could not even see it, so it was
+  // invisible in the dashboard and unreachable by the adaptive engine.
+  {
+    code: "fnd.syllables",
+    domain: "foundations",
+    name: "Syllable Breaks",
+    blurb: "Split a long word where it actually divides.",
+    targetBand: 3,
+    bands: [2, 3, 4, 5, 6],
+  },
+  {
+    code: "fnd.decoding",
+    domain: "foundations",
+    name: "Long Words",
+    blurb: "Take apart a word you have never seen before.",
+    targetBand: 4,
+    bands: [2, 3, 4, 5, 6, 7],
+  },
+  {
+    code: "fnd.spelling-patterns",
+    domain: "foundations",
+    name: "Spelling Patterns",
+    blurb: "The rules English mostly keeps, and where it breaks them.",
+    targetBand: 3,
+    bands: [2, 3, 4, 5, 6],
+  },
+  {
+    code: "fnd.homophones",
+    domain: "foundations",
+    name: "Sound-Alikes",
+    blurb: "Same sound, different word, different spelling.",
+    targetBand: 3,
+    bands: [2, 3, 4, 5, 6],
+  },
+  {
+    code: "fnd.word-building",
+    domain: "foundations",
+    name: "Word Building",
+    blurb: "Stack parts together and read what comes out.",
+    targetBand: 4,
+    bands: [3, 4, 5, 6, 7],
+  },
+
   // ---- Vocabulary & morphology -------------------------------------------------
   {
     code: "vocab.context-clues",
@@ -90,7 +152,7 @@ export const SKILLS: SkillDef[] = [
   // ---- Reading comprehension (passage-linked) ----------------------------------
   {
     code: "comp.main-idea",
-    domain: "comprehension",
+    domain: "informational",
     name: "Main Idea",
     blurb: "Name what a passage is actually about, not just what it mentions.",
     targetBand: 4,
@@ -98,7 +160,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.key-details",
-    domain: "comprehension",
+    domain: "informational",
     name: "Key Details",
     blurb: "Find the line that answers the question.",
     targetBand: 3,
@@ -106,7 +168,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.summarize",
-    domain: "comprehension",
+    domain: "informational",
     name: "Summarizing",
     blurb: "Compress a passage without losing what mattered.",
     targetBand: 5,
@@ -114,7 +176,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.text-structure",
-    domain: "comprehension",
+    domain: "informational",
     name: "Text Structure",
     blurb: "Spot how a writer organized the information.",
     targetBand: 6,
@@ -122,7 +184,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.authors-purpose",
-    domain: "comprehension",
+    domain: "informational",
     name: "Author's Purpose",
     blurb: "Work out why someone wrote this and who for.",
     targetBand: 5,
@@ -130,7 +192,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.cause-effect",
-    domain: "comprehension",
+    domain: "informational",
     name: "Cause & Effect",
     blurb: "Trace what made what happen.",
     targetBand: 4,
@@ -138,7 +200,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.compare-contrast",
-    domain: "comprehension",
+    domain: "informational",
     name: "Compare & Contrast",
     blurb: "Hold two things side by side and see what differs.",
     targetBand: 5,
@@ -146,7 +208,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "comp.cite-evidence",
-    domain: "comprehension",
+    domain: "informational",
     name: "Citing Evidence",
     blurb: "Back a claim with the exact line that proves it.",
     targetBand: 6,
@@ -156,7 +218,7 @@ export const SKILLS: SkillDef[] = [
   // ---- Grammar & conventions ---------------------------------------------------
   {
     code: "gram.subject-verb",
-    domain: "grammar",
+    domain: "conventions",
     name: "Subject-Verb Agreement",
     blurb: "Make the verb match who's doing it.",
     targetBand: 4,
@@ -164,7 +226,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.pronouns",
-    domain: "grammar",
+    domain: "conventions",
     name: "Pronoun Clarity",
     blurb: "Keep it obvious who 'they' and 'it' refer to.",
     targetBand: 5,
@@ -172,7 +234,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.tense",
-    domain: "grammar",
+    domain: "conventions",
     name: "Verb Tense",
     blurb: "Stay in one time unless you mean to move.",
     targetBand: 4,
@@ -180,7 +242,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.fragments-runons",
-    domain: "grammar",
+    domain: "conventions",
     name: "Fragments & Run-ons",
     blurb: "Tell a whole sentence from half of one, or three jammed together.",
     targetBand: 5,
@@ -188,7 +250,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.commas",
-    domain: "grammar",
+    domain: "conventions",
     name: "Commas",
     blurb: "Where a reader needs to pause, and where they don't.",
     targetBand: 5,
@@ -196,7 +258,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.apostrophes",
-    domain: "grammar",
+    domain: "conventions",
     name: "Apostrophes",
     blurb: "Possession versus contraction, settled for good.",
     targetBand: 4,
@@ -204,7 +266,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "gram.confused-words",
-    domain: "grammar",
+    domain: "conventions",
     name: "Commonly Confused Words",
     blurb: "their/there/they're, affect/effect, and the rest of the traps.",
     targetBand: 4,
@@ -214,7 +276,7 @@ export const SKILLS: SkillDef[] = [
   // ---- Inference & figurative language ------------------------------------------
   {
     code: "inf.conclusions",
-    domain: "inference",
+    domain: "literature",
     name: "Drawing Conclusions",
     blurb: "Work out what the text implies but never says.",
     targetBand: 5,
@@ -222,7 +284,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "inf.motivation",
-    domain: "inference",
+    domain: "literature",
     name: "Character Motivation",
     blurb: "Figure out why someone did what they did.",
     targetBand: 5,
@@ -230,7 +292,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "inf.tone-mood",
-    domain: "inference",
+    domain: "literature",
     name: "Tone & Mood",
     blurb: "Hear the writer's attitude underneath the words.",
     targetBand: 6,
@@ -238,7 +300,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "inf.figurative",
-    domain: "inference",
+    domain: "literature",
     name: "Figurative Language",
     blurb: "Similes, metaphors, personification — and what they're doing there.",
     targetBand: 5,
@@ -246,7 +308,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "inf.idioms",
-    domain: "inference",
+    domain: "literature",
     name: "Idioms",
     blurb: "Phrases that mean nothing like what they say.",
     targetBand: 4,
@@ -254,7 +316,7 @@ export const SKILLS: SkillDef[] = [
   },
   {
     code: "inf.predict",
-    domain: "inference",
+    domain: "literature",
     name: "Making Predictions",
     blurb: "Use what's on the page to call what happens next.",
     targetBand: 4,
@@ -264,8 +326,15 @@ export const SKILLS: SkillDef[] = [
 
 export const SKILL_BY_CODE = new Map(SKILLS.map((s) => [s.code, s]));
 
-/** Skills whose items must be attached to a passage (they're dungeon content). */
-export const PASSAGE_DOMAINS: ReadonlySet<Domain> = new Set(["comprehension"]);
+/**
+ * Skills whose items must hang off a passage — these are dungeon content, not overworld
+ * encounters. Both reading domains qualify; a comprehension question with no text to
+ * comprehend is just a vocabulary question wearing a disguise.
+ */
+export const PASSAGE_DOMAINS: ReadonlySet<Domain> = new Set<Domain>([
+  "literature",
+  "informational",
+]);
 
 export function isPassageSkill(code: string): boolean {
   const s = SKILL_BY_CODE.get(code);

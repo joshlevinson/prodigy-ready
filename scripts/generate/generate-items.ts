@@ -10,7 +10,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
-import { SKILLS, type SkillDef } from "../../src/content/skills";
+import { PASSAGE_DOMAINS, SKILLS, type SkillDef } from "../../src/content/skills";
 import { Mcq4Schema } from "../../src/content/itemSchema";
 import { buildItemPrompt, SYSTEM_PROMPT } from "./prompts";
 import { topicFor } from "./topics";
@@ -67,8 +67,9 @@ async function main() {
     (s) =>
       (!onlySkills || onlySkills.includes(s.code)) &&
       (!onlyDomains || onlyDomains.includes(s.domain)) &&
-      // Comprehension items are generated against passages, not standalone.
-      s.domain !== "comprehension",
+      // Passage-linked domains are generated against a passage by generate-passages.ts,
+      // never standalone.
+      !PASSAGE_DOMAINS.has(s.domain),
   );
 
   if (targets.length === 0) {

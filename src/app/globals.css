@@ -1,21 +1,26 @@
 @import "tailwindcss";
 
 /*
- * Dark, slightly grim, pixel-adjacent. Deliberately not cute.
- * A 13-year-old reading below grade level will read a soft pastel UI as "this is for
- * little kids" before he reads a single question.
+ * Dark UI chrome, because it sits well under the cinematic zone backgrounds — but the
+ * palette is carried by the five element colours, not by the greys. The first pass was
+ * uniformly grim and fought the art.
  */
 :root {
-  --bg: #0d0f14;
-  --bg-panel: #161a23;
-  --bg-raised: #1e2430;
-  --border: #2c3444;
-  --text: #e5e9f0;
-  --text-dim: #8b96ab;
+  --bg: #0b0d12;
+  --bg-panel: #141821;
+  --bg-raised: #1d2330;
+  --border: #2b3344;
+  --text: #e8ecf4;
+  --text-dim: #8a95ab;
   --accent: #f59e0b;
-  --accent-dim: #78350f;
   --good: #4ade80;
   --bad: #f87171;
+
+  --el-ember: #f97316;
+  --el-frost: #38bdf8;
+  --el-ooze: #84cc16;
+  --el-bone: #e7e5e4;
+  --el-storm: #a78bfa;
 }
 
 @theme inline {
@@ -35,32 +40,88 @@ body {
   color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
-/* Reading passages and question stems get a serif face at a generous size and line
-   height. This is not decoration: line spacing and measure materially affect how a
-   struggling reader tracks across a line. */
+/*
+ * Question stems and passages get a serif face, generous size and open line height. Not
+ * decoration: measure and leading materially affect whether a struggling reader tracks
+ * across a line without losing their place.
+ */
 .reading {
   font-family: ui-serif, Georgia, "Times New Roman", serif;
-  font-size: 1.125rem;
-  line-height: 1.75;
+  font-size: 1.1875rem;
+  line-height: 1.7;
   letter-spacing: 0.01em;
 }
 
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-6px); }
-  75% { transform: translateX(6px); }
-}
-.shake { animation: shake 0.25s ease-in-out; }
+/* ---- juice ------------------------------------------------------------------------- */
 
-@keyframes pop {
-  0% { transform: scale(1); }
-  50% { transform: scale(1.08); }
-  100% { transform: scale(1); }
+@keyframes shake-sm { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-3px,1px); } 75% { transform: translate(3px,-1px); } }
+@keyframes shake-lg { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-8px,3px); } 40% { transform: translate(7px,-3px); } 60% { transform: translate(-5px,2px); } 80% { transform: translate(4px,-1px); } }
+.shake-sm { animation: shake-sm 0.18s ease-in-out; }
+.shake-lg { animation: shake-lg 0.38s ease-in-out; }
+
+/* Struck sprite flinches and flashes white. */
+@keyframes hit-flinch {
+  0% { transform: translateX(0); filter: brightness(1); }
+  15% { transform: translateX(-10px); filter: brightness(3) saturate(0); }
+  40% { transform: translateX(6px); filter: brightness(1.4); }
+  100% { transform: translateX(0); filter: brightness(1); }
 }
-.pop { animation: pop 0.2s ease-out; }
+.hit-flinch { animation: hit-flinch 0.4s ease-out; }
+
+/* Nothing on screen is ever perfectly still. */
+@keyframes idle-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+.idle-bob { animation: idle-bob 2.8s ease-in-out infinite; }
+.idle-bob-slow { animation: idle-bob 3.9s ease-in-out infinite; }
+
+@keyframes damage-float {
+  0%   { opacity: 0; transform: translate(-50%, 8px) scale(0.6); }
+  18%  { opacity: 1; transform: translate(-50%, -10px) scale(1.15); }
+  32%  { transform: translate(-50%, -16px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -62px) scale(0.95); }
+}
+.damage-float { animation: damage-float 1s ease-out forwards; }
+
+@keyframes impact-burst {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+  25%  { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35); }
+}
+.impact-burst { animation: impact-burst 0.45s ease-out forwards; }
+
+@keyframes cast-flare { 0% { opacity: 0; } 30% { opacity: 0.85; } 100% { opacity: 0; } }
+.cast-flare { animation: cast-flare 0.5s ease-out forwards; }
+
+@keyframes pop-in {
+  0% { opacity: 0; transform: scale(0.85) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.pop-in { animation: pop-in 0.22s ease-out; }
+
+@keyframes snare-shudder {
+  0%,100% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-7deg) scale(0.94); }
+  50% { transform: rotate(6deg) scale(0.9); }
+  80% { transform: rotate(-4deg) scale(0.94); }
+}
+.snare-shudder { animation: snare-shudder 0.9s ease-in-out; }
+
+@keyframes streak-pulse {
+  0%,100% { opacity: 0.75; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.09); }
+}
+.streak-pulse { animation: streak-pulse 1.1s ease-in-out infinite; }
+
+/* Health drains rather than snapping, so a big hit reads as a big hit. */
+.hp-fill { transition: width 480ms cubic-bezier(0.22, 1, 0.36, 1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .shake, .pop { animation: none; }
+  .shake-sm, .shake-lg, .hit-flinch, .idle-bob, .idle-bob-slow,
+  .impact-burst, .cast-flare, .pop-in, .snare-shudder, .streak-pulse {
+    animation: none;
+  }
+  .damage-float { animation: damage-float 0.9s linear forwards; }
+  .hp-fill { transition: none; }
 }

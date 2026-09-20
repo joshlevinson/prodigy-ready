@@ -1,0 +1,208 @@
+/**
+ * Battle balance harness.
+ *
+ * "It's boring" was the last verdict, and the version before it was never measured — it was
+ * assembled from plausible-looking constants. Fight length and win rate are the two numbers
+ * that decide whether combat feels like a game or a chore, so they get measured.
+ *
+ * Targets:
+ *   - a typical fight runs 6-12 questions (short enough to finish, long enough to be a fight)
+ *   - a reader answering at ~77% wins ~80% of even-level fights
+ *   - Focus is never stranded: there is always something worth casting
+ *
+ * Run:  npx tsx scripts/simulate-battle.ts
+ */
+
+import {
+  newBattle, chooseSpell, resolveAnswer, availableSpells, canSnare, active,
+  ENEMY_HP_SCALE, ENEMY_ATTACK_SCALE, type BattleState, type Combatant,
+} from "../src/server/engine/battle";
+import { spellbookFor, type Spell } from "../src/content/spells";
+import { effectiveness, type Element } from "../src/content/elements";
+import { SPECIES, speciesFor, statsAtLevel } from "../src/content/creatures";
+import { makeRng } from "./simulate";
+
+export type Policy = "naive" | "banker";
+
+/** Naive spends everything immediately; banker saves for an elementally-strong heavy hit. */
+function pickSpell(state: BattleState, book: Spell[], policy: Policy): Spell {
+  const options = availableSpells(state, book).filter((s) => s.kind !== "snare");
+  const enemyEl = state.enemy.element;
+
+  const score = (s: Spell) => {
+    const mult = s.element ? effectiveness(s.element, enemyEl) : 1;
+    return s.power * mult;
+  };
+
+  const attacks = options.filter((s) => s.kind !== "guard");
+
+  if (policy === "banker") {
+    // Hold for a strong heavy hit if one exists in the book and is nearly affordable.
+    const strongHeavy = book.find(
+      (s) => s.kind === "heavy" && s.element && effectiveness(s.element, enemyEl) > 1,
+    );
+    if (strongHeavy) {
+      if (state.focus >= strongHeavy.focusCost) return strongHeavy;
+      // Not there yet: use a free strike rather than spending the bank.
+      return attacks.find((s) => s.focusCost === 0)!;
+    }
+  }
+
+  return attacks.sort((a, b) => score(b) - score(a))[0];
+}
+
+function makeTeam(keys: string[], level: number): Combatant[] {
+  return keys.map((key, i) => {
+    const sp = speciesFor(key);
+    const stats = statsAtLevel(sp, level);
+    return {
+      id: `p${i}`, speciesKey: key, name: sp.stages[0].name, element: sp.element,
+      spriteKey: sp.stages[0].spriteKey, level, hp: stats.maxHp, maxHp: stats.maxHp,
+      attack: stats.attack,
+    };
+  });
+}
+
+function makeEnemy(key: string, level: number): Combatant {
+  const sp = speciesFor(key);
+  const stats = statsAtLevel(sp, level);
+  const maxHp = Math.round(stats.maxHp * ENEMY_HP_SCALE);
+  return {
+    id: "e", speciesKey: key, name: sp.stages[0].name, element: sp.element,
+    spriteKey: sp.stages[0].spriteKey, level, hp: maxHp, maxHp,
+    attack: Math.max(1, Math.round(stats.attack * ENEMY_ATTACK_SCALE)), rarity: sp.rarity,
+  };
+}
+
+export interface FightResult {
+  questions: number;
+  won: boolean;
+  /** Turns where the only affordable attack was a free Strike. */
+  strandedTurns: number;
+}
+
+export function simulateFight(opts: {
+  teamKeys: string[];
+  enemyKey: string;
+  level: number;
+  accuracy: number;
+  policy: Policy;
+  rng: () => number;
+}): FightResult {
+  const { teamKeys, enemyKey, level, accuracy, policy, rng } = opts;
+
+  const team = makeTeam(teamKeys, level);
+  const book = spellbookFor(team.map((c) => c.element as Element));
+  let state = newBattle(team, makeEnemy(enemyKey, level));
+
+  let questions = 0;
+  let strandedTurns = 0;
+  const HARD_CAP = 60;
+
+  while (!state.outcome && questions < HARD_CAP) {
+    const spell = pickSpell(state, book, policy);
+    const attacks = availableSpells(state, book).filter(
+      (s) => s.kind !== "guard" && s.kind !== "snare",
+    );
+    if (attacks.length === 1 && attacks[0].focusCost === 0 && state.focus >= 2) strandedTurns++;
+
+    state = chooseSpell(state, spell.key);
+
+    // First attempt.
+    questions++;
+    let r = resolveAnswer(state, {
+      correct: rng() < accuracy, msElapsed: 9000, isPassageItem: false, rng,
+    });
+
+    // A miss hands control back for a second go at the same question.
+    if (r.state.phase === "after-hint") {
+      r = resolveAnswer(r.state, {
+        correct: rng() < accuracy, msElapsed: 6000, isPassageItem: false, rng,
+      });
+    }
+    state = r.state;
+  }
+
+  return { questions, won: state.outcome === "won", strandedTurns };
+}
+
+export function runBatch(opts: {
+  teamKeys: string[];
+  enemyKeys: string[];
+  level: number;
+  accuracy: number;
+  policy: Policy;
+  trials?: number;
+  seed?: number;
+}) {
+  const { trials = 300, seed = 1 } = opts;
+  const rng = makeRng(seed);
+  const results: FightResult[] = [];
+
+  for (let i = 0; i < trials; i++) {
+    const enemyKey = opts.enemyKeys[i % opts.enemyKeys.length];
+    results.push(simulateFight({ ...opts, enemyKey, rng }));
+  }
+
+  const questions = results.map((r) => r.questions).sort((a, b) => a - b);
+  return {
+    medianQuestions: questions[Math.floor(questions.length / 2)],
+    p10Questions: questions[Math.floor(questions.length * 0.1)],
+    p90Questions: questions[Math.floor(questions.length * 0.9)],
+    winRate: results.filter((r) => r.won).length / results.length,
+    strandedRate:
+      results.reduce((s, r) => s + r.strandedTurns, 0) /
+      results.reduce((s, r) => s + r.questions, 0),
+  };
+}
+
+// ---- report -----------------------------------------------------------------------------
+
+if (process.argv[1]?.endsWith("simulate-battle.ts")) {
+  const commonFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 1).map((s) => s.key);
+  const midFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 2).map((s) => s.key);
+  const toughFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 3).map((s) => s.key);
+
+  const scenarios: Array<[string, Parameters<typeof runBatch>[0]]> = [
+    ["level 1, one starter, common foes, 77% accuracy", {
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1, accuracy: 0.77, policy: "naive",
+    }],
+    ["level 1, struggling (60% accuracy)", {
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1, accuracy: 0.6, policy: "naive",
+    }],
+    ["level 1, strong reader (90%)", {
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1, accuracy: 0.9, policy: "naive",
+    }],
+    ["level 10, full team of 3 vs mid-tier foes", {
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.77, policy: "naive",
+    }],
+    ["level 10, full team vs RARE foes (the real mid-game)", {
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: toughFoes, level: 10,
+      accuracy: 0.77, policy: "naive",
+    }],
+    ["level 10, banker policy (saves for heavy hits)", {
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: commonFoes, level: 10,
+      accuracy: 0.77, policy: "banker",
+    }],
+  ];
+
+  console.log(
+    `${"scenario".padEnd(46)}${"questions".padStart(18)}${"win".padStart(8)}${"stranded".padStart(10)}`,
+  );
+  console.log("-".repeat(82));
+
+  for (const [label, opts] of scenarios) {
+    const r = runBatch(opts);
+    console.log(
+      label.padEnd(46) +
+        `${r.medianQuestions} (${r.p10Questions}-${r.p90Questions})`.padStart(18) +
+        `${(r.winRate * 100).toFixed(0)}%`.padStart(8) +
+        `${(r.strandedRate * 100).toFixed(0)}%`.padStart(10),
+    );
+  }
+  console.log(
+    "\ntargets: median 6-12 questions; stranded ~0%;" +
+      "\n  the row that matters is the 60%-accuracy struggling reader — he must still win ~75%.",
+  );
+}

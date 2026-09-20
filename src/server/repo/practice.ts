@@ -14,6 +14,7 @@ import { SEED_THETA } from "../engine/bands";
 import { present, type PresentedItem } from "@/content/itemSchema";
 import { candidatesFor, loadItem } from "./items";
 import { getSkillStates } from "./profiles";
+import { advanceBounties } from "./bounties";
 
 export interface NextQuestion {
   presented: PresentedItem;
@@ -21,6 +22,15 @@ export interface NextQuestion {
   expected: number;
 }
 
+/**
+ * Pick the next question.
+ *
+ * `excludeItemIds` keeps a single battle from repeating itself, but it is a PREFERENCE,
+ * not a constraint: a fight runs 6-10 questions and a thin zone may hold barely more than
+ * that, so honouring the exclusion strictly ended battles mid-swing with "you've cleared
+ * this zone". Repeating a question is a much smaller problem than a fight that cannot
+ * finish — and a repeat inside one session is decent practice anyway.
+ */
 export async function nextQuestion(
   profileId: string,
   opts: { passageId?: string | null; domains?: string[]; excludeItemIds?: string[] } = {},
@@ -30,12 +40,13 @@ export async function nextQuestion(
     getSkillStates(profileId),
   ]);
 
-  const picked = selectNext(candidates, {
-    thetaBySkill,
-    attemptsBySkill,
-    now: new Date(),
-    excludeItemIds: new Set(opts.excludeItemIds ?? []),
-  });
+  const ctx = { thetaBySkill, attemptsBySkill, now: new Date() };
+
+  const picked =
+    selectNext(candidates, { ...ctx, excludeItemIds: new Set(opts.excludeItemIds ?? []) }) ??
+    // Pool exhausted for this session — allow a repeat rather than stranding the battle.
+    selectNext(candidates, ctx);
+
   if (!picked) return null;
 
   const item = await loadItem(picked.candidate.itemId);
@@ -160,6 +171,15 @@ export async function recordAnswer(input: AnswerInput): Promise<AnswerResult> {
 
     return next.theta;
   });
+
+  // A clean answer — right, first try, no hint — is the thing the bounty rewards.
+  if (correct && !input.afterHint) {
+    try {
+      await advanceBounties(input.profileId, "clean", 1);
+    } catch {
+      // Never let bounty bookkeeping break answering a question.
+    }
+  }
 
   return {
     correct,

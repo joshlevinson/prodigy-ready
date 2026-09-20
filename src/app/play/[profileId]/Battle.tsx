@@ -3,25 +3,39 @@
 /**
  * The battle screen.
  *
- * The interaction rule that matters: a wrong answer never ends the turn. First miss shows
- * the reteach line, greys out one distractor, and hands control straight back. Only a
- * second miss lets the enemy swing. He should never be stuck, and never punished for
- * thinking.
+ * Three rules shape this file:
  *
- * Keyboard-first (1-4 to answer, Enter to continue) because he's on a laptop and reaching
- * for a mouse between every question breaks the rhythm that makes this feel like a game.
+ * 1. THE DECISION COMES FIRST. Pick a move, then the question appears, then the move
+ *    resolves. Strategy and reading never compete for attention.
+ * 2. THE QUESTION SCREEN STAYS QUIET. While a question is up, nothing animates and nothing
+ *    flashes. Gamification research is clear that game elements at the moment of learning
+ *    act as seductive details; all the spectacle waits until after the answer.
+ * 3. A WRONG ANSWER IS NEVER A DEAD END. First miss gives a reteach line, removes one
+ *    distractor, and hands control straight back.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
-  newBattle, resolveTurn, isOver, type BattleState, type EnemyDef, type TurnEvent,
+  newBattle, chooseSpell, resolveAnswer, canSnare, active, catchChance,
+  type BattleState, type Combatant, type TurnEvent,
 } from "@/server/engine/battle";
+import { spellbookFor, type Spell } from "@/content/spells";
+import { type Element } from "@/content/elements";
+import { zoneBackground, type ZoneKey } from "@/content/assets";
+import { Sprite, ContactShadow } from "@/components/Sprite";
+import { CastFlare, DamageNumber, ImpactBurst, Projectile } from "@/components/battle/Effects";
+import { FocusMeter, Nameplate, PlayerFigure } from "@/components/battle/Hud";
+import { SpellPicker } from "@/components/battle/SpellPicker";
 import type { PresentedItem } from "@/content/itemSchema";
+import { initAudio, isMuted, setMuted, sfx } from "@/lib/audio";
 
-interface EnemyView extends EnemyDef {
-  glyph: string;
-  accent: string;
+interface ZoneView {
+  key: ZoneKey;
+  name: string;
+  domain: string;
+  backdrop: { blurPx: number; brightness: number; saturate: number };
 }
 
 interface AnswerResult {
@@ -32,383 +46,567 @@ interface AnswerResult {
   hintEliminates: number;
 }
 
-type Phase = "loading" | "asking" | "hinting" | "resolved" | "over" | "empty";
+interface Rewards {
+  xp: number;
+  gold: number;
+  levelsGained: number;
+  evolved: Array<{ creatureId: string; name: string; stage: number }>;
+  caught: { id: string; name: string; speciesKey: string } | null;
+  unlockedZone: string | null;
+  newLevel: number;
+}
 
-export function Battle(props: {
+type Screen = "loading" | "choosing" | "question" | "resolved" | "over" | "empty";
+
+const ENEMY_ANCHOR = { x: 76, y: 32 };
+const PLAYER_ANCHOR = { x: 24, y: 62 };
+const pct = (p: { x: number; y: number }) => ({ x: `${p.x}%`, y: `${p.y}%` });
+
+export function Battle({
+  profileId, zone, team: initialTeam, enemy: initialEnemy,
+}: {
   profileId: string;
-  displayName: string;
-  level: number;
-  playerMaxHp: number;
-  playerAttack: number;
-  enemy: EnemyView;
+  zone: ZoneView;
+  team: Combatant[];
+  enemy: Combatant;
 }) {
-  const { profileId, enemy } = props;
-
-  const [state, setState] = useState<BattleState>(() =>
-    newBattle(enemy, props.playerMaxHp, props.playerMaxHp),
-  );
-  const [phase, setPhase] = useState<Phase>("loading");
+  const [state, setState] = useState<BattleState>(() => newBattle(initialTeam, initialEnemy));
+  const [screen, setScreen] = useState<Screen>("choosing");
   const [question, setQuestion] = useState<PresentedItem | null>(null);
   const [result, setResult] = useState<AnswerResult | null>(null);
   const [chosen, setChosen] = useState<number | null>(null);
   const [eliminated, setEliminated] = useState<number | null>(null);
-  const [events, setEvents] = useState<TurnEvent[]>([]);
-  const [rewards, setRewards] = useState({ gold: 0, xp: 0 });
-  const [hitFlash, setHitFlash] = useState<"player" | "enemy" | null>(null);
+  const [pendingSpell, setPendingSpell] = useState<Spell | null>(null);
+  const [rewards, setRewards] = useState<Rewards | null>(null);
+
+  // --- transient VFX ---
+  const [projectile, setProjectile] = useState<Element | null>(null);
+  const [impact, setImpact] = useState<{ element: Element; at: "enemy" | "player" } | null>(null);
+  const [damage, setDamage] = useState<
+    { amount: number; at: "enemy" | "player"; effectiveness: "strong" | "neutral" | "weak" } | null
+  >(null);
+  const [flare, setFlare] = useState<Element | null>(null);
+  const [shake, setShake] = useState<"" | "shake-sm" | "shake-lg">("");
+  const [flinch, setFlinch] = useState<"enemy" | "player" | null>(null);
+  const [snaring, setSnaring] = useState(false);
+
+  const [mute, setMute] = useState(false);
 
   const seenRef = useRef<string[]>([]);
-  const askedAtRef = useRef<number>(Date.now());
+  const askedAtRef = useRef(Date.now());
+  const bestStreakRef = useRef(0);
+
+  useEffect(() => {
+    initAudio();
+    setMute(isMuted());
+  }, []);
+  const spellbook = spellbookFor(initialTeam.map((c) => c.element as Element));
+
+  const you = active(state);
+
+  // ---- question loading -----------------------------------------------------------------
 
   const loadQuestion = useCallback(async () => {
-    setPhase("loading");
-    setResult(null);
-    setChosen(null);
-    setEliminated(null);
-
     const res = await fetch("/api/question", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ profileId, excludeItemIds: seenRef.current }),
+      body: JSON.stringify({ profileId, zoneKey: zone.key, excludeItemIds: seenRef.current }),
     });
-
     const { question } = await res.json();
 
     if (!question) {
-      setPhase("empty");
+      setScreen("empty");
       return;
     }
-
     setQuestion(question);
     askedAtRef.current = Date.now();
-    setPhase("asking");
-  }, [profileId]);
+    setScreen("question");
+  }, [profileId, zone.key]);
 
-  useEffect(() => {
+  // ---- choosing a move -------------------------------------------------------------------
+
+  function pickSpell(spell: Spell) {
+    if (screen !== "choosing") return;
+    sfx.select();
+    setPendingSpell(spell);
+    setState(chooseSpell(state, spell.key));
+    setResult(null);
+    setChosen(null);
+    setEliminated(null);
+    setScreen("loading");
     void loadQuestion();
-  }, [loadQuestion]);
+  }
+
+  // ---- answering ---------------------------------------------------------------------------
 
   async function answer(choiceIndex: number) {
-    if (!question || (phase !== "asking" && phase !== "hinting")) return;
+    if (!question || screen !== "question" || chosen !== null) return;
 
-    const afterHint = phase === "hinting";
+    const afterHint = eliminated !== null;
     setChosen(choiceIndex);
 
     const res = await fetch("/api/answer", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        profileId,
-        itemId: question.itemId,
-        choiceIndex,
-        msElapsed: Date.now() - askedAtRef.current,
-        afterHint,
+        profileId, itemId: question.itemId, choiceIndex,
+        msElapsed: Date.now() - askedAtRef.current, afterHint,
       }),
     });
-
     const { result } = (await res.json()) as { result: AnswerResult };
     setResult(result);
+    if (result.correct) sfx.correct();
+    else sfx.wrong();
 
-    const turn = resolveTurn(state, {
+    const turn = resolveAnswer(state, {
       correct: result.correct,
       msElapsed: Date.now() - askedAtRef.current,
       isPassageItem: question.passage !== null,
-      enemy,
-      playerAttack: props.playerAttack,
     });
 
-    setState(turn.state);
-    setEvents(turn.events);
-
-    for (const ev of turn.events) {
-      if (ev.type === "enemy-defeated") setRewards({ gold: ev.gold, xp: ev.xp });
-    }
-
-    const hinted = turn.events.some((e) => e.type === "hint-offered");
-
-    if (hinted) {
-      // First miss: hand control straight back, one distractor removed. No damage taken.
+    // First miss: reteach, drop a distractor, hand control straight back. No damage.
+    if (turn.state.phase === "after-hint") {
+      setState(turn.state);
       setEliminated(result.hintEliminates);
-      setPhase("hinting");
       setChosen(null);
       askedAtRef.current = Date.now();
       return;
     }
 
-    setHitFlash(turn.events.some((e) => e.type === "enemy-hit") ? "player" : "enemy");
-    setTimeout(() => setHitFlash(null), 300);
-
-    // Only count the item as seen once the turn actually resolves.
     seenRef.current = [...seenRef.current, question.itemId];
-    setPhase(isOver(turn.state) ? "over" : "resolved");
+    bestStreakRef.current = Math.max(bestStreakRef.current, turn.state.streak);
+    setState(turn.state);
+    void playEvents(turn.events, turn.state);
   }
 
-  // ---- keyboard ---------------------------------------------------------------------
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (phase === "asking" || phase === "hinting") {
-        const n = Number(e.key);
-        if (n >= 1 && n <= 4) {
-          const idx = n - 1;
-          if (idx !== eliminated) void answer(idx);
+  // ---- the spectacle, strictly after the answer ---------------------------------------------
+
+  async function playEvents(events: TurnEvent[], finalState: BattleState) {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const element = pendingSpell?.element ?? null;
+
+    for (const ev of events) {
+      if (ev.type === "player-hit") {
+        sfx.cast(element);
+        if (element) {
+          setFlare(element);
+          setProjectile(element);
+          await wait(360);
+          setProjectile(null);
+          setImpact({ element, at: "enemy" });
         }
-      } else if (phase === "resolved" && (e.key === "Enter" || e.key === " ")) {
-        e.preventDefault();
-        void loadQuestion();
+        sfx.impact(ev.effectiveness);
+        setFlinch("enemy");
+        setDamage({ amount: ev.damage, at: "enemy", effectiveness: ev.effectiveness });
+        setShake(ev.effectiveness === "strong" ? "shake-lg" : "shake-sm");
+        await wait(520);
+        setImpact(null);
+        setFlinch(null);
+        setShake("");
+        setFlare(null);
+      }
+
+      if (ev.type === "catch-attempt") {
+        sfx.snare();
+        setSnaring(true);
+        await wait(1000);
+        (ev.success ? sfx.caught : sfx.escaped)();
+        setSnaring(false);
+      }
+
+      if (ev.type === "enemy-hit") {
+        sfx.hurt();
+        setFlinch("player");
+        setDamage({ amount: ev.damage, at: "player", effectiveness: "neutral" });
+        setShake("shake-sm");
+        await wait(480);
+        setFlinch(null);
+        setShake("");
       }
     }
 
+    setDamage(null);
+
+    if (finalState.outcome) {
+      await finishBattle(finalState);
+      return;
+    }
+    setScreen("resolved");
+  }
+
+  async function finishBattle(finalState: BattleState) {
+    const res = await fetch("/api/battle/finish", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        profileId,
+        outcome: finalState.outcome,
+        enemy: finalState.enemy,
+        zoneKey: zone.key,
+        bestStreak: bestStreakRef.current,
+        teamHp: Object.fromEntries(finalState.team.map((c) => [c.id, c.hp])),
+      }),
+    });
+    const { result } = await res.json();
+
+    if (finalState.outcome === "lost") sfx.defeat();
+    else sfx.victory();
+    if (result.levelsGained > 0) setTimeout(() => sfx.levelUp(), 450);
+    if (result.evolved.length > 0) setTimeout(() => sfx.evolve(), 900);
+
+    setRewards(result);
+    setScreen("over");
+  }
+
+  function nextTurn() {
+    setPendingSpell(null);
+    setResult(null);
+    setChosen(null);
+    setEliminated(null);
+    setQuestion(null);
+    setScreen("choosing");
+  }
+
+  // ---- keyboard ------------------------------------------------------------------------------
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (screen === "question" && chosen === null) {
+        const n = Number(e.key);
+        if (n >= 1 && n <= 4 && n - 1 !== eliminated) void answer(n - 1);
+        return;
+      }
+      if (screen === "resolved" && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        nextTurn();
+      }
+    }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const won = state.enemyHp === 0;
+  // ---- render -----------------------------------------------------------------------------
+
+  const quiet = screen === "question"; // nothing moves while a question is up
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-8">
-      {/* --- combatants --- */}
-      <section className="flex items-stretch justify-between gap-4">
-        <Combatant
-          name={props.displayName}
-          sub={`Level ${props.level}`}
-          hp={state.playerHp}
-          maxHp={state.playerMaxHp}
-          color="var(--good)"
-          flash={hitFlash === "player"}
-          glyph="⚔"
-          accent="#3b82f6"
+    <main className={`relative min-h-screen overflow-hidden ${shake}`}>
+      {/* Backdrop: pushed back so the stylised sprites don't read as pasted on. */}
+      <div className="absolute inset-0 -z-10">
+        <Image
+          src={zoneBackground(zone.key)}
+          alt=""
+          fill
+          priority={false}
+          loading="eager"
+          fetchPriority="high"
+          aria-hidden
+          className="object-cover"
+          style={{
+            filter: `blur(${zone.backdrop.blurPx}px) brightness(${zone.backdrop.brightness}) saturate(${zone.backdrop.saturate})`,
+            transform: "scale(1.06)",
+          }}
         />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/85" />
+      </div>
 
-        <div className="flex flex-col items-center justify-center px-2">
-          {state.streak > 1 && (
-            <span className="pop text-sm font-bold text-[var(--accent)]">
-              {state.streak}× streak
-            </span>
+      {flare && <CastFlare element={flare} />}
+
+      {/* ---- the arena ---- */}
+      <section className="relative h-[46vh] min-h-[330px]">
+        <div className="absolute left-4 top-4 z-20 flex flex-col gap-2">
+          <Nameplate
+            name={you.name} level={you.level} element={you.element}
+            hp={you.hp} maxHp={you.maxHp} versus={state.enemy.element}
+          />
+          <FocusMeter focus={state.focus} pending={pendingSpell?.focusCost ?? 0} />
+        </div>
+
+        <div className="absolute right-4 top-4 z-20">
+          <Nameplate
+            name={state.enemy.name} level={state.enemy.level} element={state.enemy.element}
+            hp={state.enemy.hp} maxHp={state.enemy.maxHp} alignRight
+          />
+          {canSnare(state) && (
+            <p className="mt-1 text-right text-[11px] font-semibold text-[var(--accent)]">
+              weakened — {Math.round(catchChance(state.enemy, state.streak) * 100)}% catch
+            </p>
           )}
         </div>
 
-        <Combatant
-          name={enemy.name}
-          sub={`${state.enemyHp}/${state.enemyMaxHp}`}
-          hp={state.enemyHp}
-          maxHp={state.enemyMaxHp}
-          color="var(--bad)"
-          flash={hitFlash === "enemy"}
-          glyph={enemy.glyph}
-          accent={enemy.accent}
-          alignRight
-        />
-      </section>
-
-      {/* --- passage, when this is a dungeon fight --- */}
-      {question?.passage && (
-        <details
-          open
-          className="rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-5 py-4"
+        <button
+          onClick={() => {
+            const next = !mute;
+            setMuted(next);
+            setMute(next);
+            if (!next) sfx.select();
+          }}
+          className="absolute bottom-2 right-3 z-30 rounded px-2 py-1 text-lg opacity-50 transition hover:opacity-100"
+          title={mute ? "Sound off" : "Sound on"}
+          aria-label={mute ? "Turn sound on" : "Turn sound off"}
         >
-          <summary className="cursor-pointer text-sm font-medium text-[var(--accent)]">
-            {question.passage.title}
-          </summary>
-          <div className="reading mt-3 whitespace-pre-wrap text-[var(--text)]">
-            {question.passage.body}
-          </div>
-        </details>
-      )}
+          {mute ? "🔇" : "🔊"}
+        </button>
 
-      {/* --- question --- */}
-      <section className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] p-6">
-        {phase === "loading" && <p className="text-[var(--text-dim)]">…</p>}
-
-        {phase === "empty" && (
-          <div className="flex flex-col gap-3">
-            <p className="text-lg">You&apos;ve cleared everything in the bank.</p>
-            <p className="text-sm text-[var(--text-dim)]">
-              Generate more content, or come back tomorrow for review items.
-            </p>
-            <Link href="/" className="text-[var(--accent)] underline underline-offset-4">
-              Back to characters
-            </Link>
+        {state.streak >= 3 && !quiet && (
+          <div className="streak-pulse absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-[var(--accent)] bg-black/70 px-3 py-1">
+            <span className="text-sm font-black text-[var(--accent)]">{state.streak}× streak</span>
           </div>
         )}
 
-        {question && phase !== "loading" && phase !== "empty" && (
-          <>
-            <p className="reading mb-5">{question.stem}</p>
+        {/* enemy */}
+        <div
+          className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: pct(ENEMY_ANCHOR).x, top: pct(ENEMY_ANCHOR).y }}
+        >
+          <div className={`relative ${flinch === "enemy" ? "hit-flinch" : quiet ? "" : "idle-bob"} ${snaring ? "snare-shudder" : ""}`}>
+            <Sprite
+              speciesKey={state.enemy.speciesKey}
+              spriteKey={state.enemy.spriteKey}
+              facing="left"
+              size={210}
+              eager
+              alt={state.enemy.name}
+            />
+            <ContactShadow width={150} />
+          </div>
+        </div>
 
-            <ul className="flex flex-col gap-2">
-              {question.options.map((opt, i) => (
-                <li key={i}>
-                  <button
-                    onClick={() => answer(i)}
-                    disabled={
-                      i === eliminated ||
-                      (phase !== "asking" && phase !== "hinting")
-                    }
-                    className={optionClass({
-                      index: i,
-                      chosen,
-                      eliminated,
-                      result,
-                      revealed: phase === "resolved" || phase === "over",
-                    })}
-                  >
-                    <kbd className="mr-3 inline-block w-5 text-center text-xs text-[var(--text-dim)]">
-                      {i + 1}
-                    </kbd>
-                    {opt}
-                  </button>
-                </li>
-              ))}
-            </ul>
+        {/* your creature, plus the player figure slot beside it */}
+        <div
+          className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-end gap-1"
+          style={{ left: pct(PLAYER_ANCHOR).x, top: pct(PLAYER_ANCHOR).y }}
+        >
+          <PlayerFigure pose={screen === "resolved" ? "cast" : "idle"} size={140} />
+          <div className={`relative ${flinch === "player" ? "hit-flinch" : quiet ? "" : "idle-bob-slow"}`}>
+            <Sprite
+              speciesKey={you.speciesKey}
+              spriteKey={you.spriteKey}
+              facing="right"
+              size={185}
+              eager
+              alt={you.name}
+            />
+            <ContactShadow width={132} />
+          </div>
+        </div>
 
-            {/* The reteach line: a nudge, never the answer. */}
-            {phase === "hinting" && result && (
-              <div className="shake mt-5 rounded-lg border border-[var(--accent-dim)] bg-[#2a1f0a] px-4 py-3">
-                <p className="text-sm font-medium text-[var(--accent)]">Not quite — try again.</p>
-                <p className="reading mt-1 text-[0.95rem]">{result.teach}</p>
-              </div>
-            )}
+        {projectile && (
+          <Projectile
+            element={projectile}
+            from={{ x: window.innerWidth * (PLAYER_ANCHOR.x / 100) + 70, y: window.innerHeight * 0.26 }}
+            to={{ x: window.innerWidth * (ENEMY_ANCHOR.x / 100), y: window.innerHeight * 0.16 }}
+            onArrive={() => {}}
+          />
+        )}
 
-            {/* Rationales, shown on every resolution: right answers too. */}
-            {(phase === "resolved" || phase === "over") && result && (
-              <div className="mt-5 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-4 py-3">
-                <p
-                  className="text-sm font-medium"
-                  style={{ color: result.correct ? "var(--good)" : "var(--bad)" }}
-                >
-                  {result.correct ? "Correct." : "The answer was:"}{" "}
-                  <span className="text-[var(--text)]">
-                    {question.options[result.correctIndex]}
-                  </span>
-                </p>
-                <p className="reading mt-2 text-[0.95rem]">
-                  {result.rationales[result.correctIndex]}
-                </p>
-                {!result.correct && chosen !== null && chosen !== result.correctIndex && (
-                  <p className="reading mt-2 text-[0.95rem] text-[var(--text-dim)]">
-                    You picked &ldquo;{question.options[chosen]}&rdquo; — {result.rationales[chosen]}
-                  </p>
-                )}
-              </div>
-            )}
-          </>
+        {impact && (
+          <ImpactBurst
+            element={impact.element}
+            at={{
+              x: window.innerWidth * ((impact.at === "enemy" ? ENEMY_ANCHOR.x : PLAYER_ANCHOR.x) / 100),
+              y: window.innerHeight * 0.16,
+            }}
+          />
+        )}
+
+        {damage && (
+          <DamageNumber
+            amount={damage.amount}
+            effectiveness={damage.effectiveness}
+            at={{
+              x: window.innerWidth * ((damage.at === "enemy" ? ENEMY_ANCHOR.x : PLAYER_ANCHOR.x) / 100),
+              y: window.innerHeight * 0.14,
+            }}
+          />
         )}
       </section>
 
-      {/* --- turn outcome / continue --- */}
-      <section className="min-h-[3.5rem]">
-        {phase === "resolved" && (
-          <button
-            onClick={() => void loadQuestion()}
-            className="w-full rounded-lg bg-[var(--accent)] px-5 py-3 font-medium text-black"
-          >
-            Continue <span className="opacity-60">(Enter)</span>
-          </button>
-        )}
+      {/* ---- the panel ---- */}
+      <section className="relative z-20 mx-auto -mt-4 max-w-3xl px-4 pb-8">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-panel)]/95 p-5 shadow-2xl backdrop-blur">
+          {screen === "loading" && <p className="text-[var(--text-dim)]">…</p>}
 
-        {phase === "over" && (
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] p-5 text-center">
-            {won ? (
-              <>
-                <p className="text-xl font-bold text-[var(--good)]">{enemy.name} defeated</p>
-                <p className="mt-1 text-sm text-[var(--text-dim)]">
-                  +{rewards.gold} gold · +{rewards.xp} XP
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-xl font-bold text-[var(--bad)]">You were driven back.</p>
-                {/* Losing costs nothing but a walk back. No progress is ever lost. */}
-                <p className="mt-1 text-sm text-[var(--text-dim)]">
-                  Everything you learned this fight is kept.
-                </p>
-              </>
-            )}
-            <div className="mt-4 flex justify-center gap-3">
-              <button
-                onClick={() => window.location.reload()}
-                className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-medium text-black"
-              >
-                Next fight
-              </button>
-              <Link
-                href="/"
-                className="rounded-lg border border-[var(--border)] px-5 py-2.5 hover:bg-[var(--bg-raised)]"
-              >
-                Leave
+          {screen === "choosing" && (
+            <SpellPicker
+              spellbook={spellbook}
+              focus={state.focus}
+              enemyElement={state.enemy.element}
+              canSnare={canSnare(state)}
+              onPick={pickSpell}
+            />
+          )}
+
+          {screen === "empty" && (
+            <div className="flex flex-col gap-3">
+              <p className="text-lg">You&apos;ve cleared every question in this zone.</p>
+              <p className="text-sm text-[var(--text-dim)]">
+                Generate more content, or try a different zone.
+              </p>
+              <Link href={`/map/${profileId}`} className="text-[var(--accent)] underline">
+                Back to the map
               </Link>
             </div>
-          </div>
-        )}
+          )}
 
-        {events.some((e) => e.type === "enemy-hit") && phase === "resolved" && (
-          <p className="mt-2 text-center text-sm text-[var(--bad)]">
-            {enemy.name} hits you for {enemy.attack}.
-          </p>
-        )}
+          {question && (screen === "question" || screen === "resolved") && (
+            <>
+              {pendingSpell && (
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-dim)]">
+                  Answer to land {pendingSpell.name}
+                </p>
+              )}
+
+              {question.passage && (
+                <details open className="mb-4 rounded-lg border border-[var(--border)] bg-black/30 px-4 py-3">
+                  <summary className="cursor-pointer text-sm font-medium text-[var(--accent)]">
+                    {question.passage.title}
+                  </summary>
+                  <div className="reading mt-2 whitespace-pre-wrap">{question.passage.body}</div>
+                </details>
+              )}
+
+              <p className="reading mb-4">{question.stem}</p>
+
+              <ul className="flex flex-col gap-2">
+                {question.options.map((opt, i) => (
+                  <li key={i}>
+                    <button
+                      onClick={() => answer(i)}
+                      disabled={i === eliminated || screen !== "question" || chosen !== null}
+                      className={optionClass({ index: i, chosen, eliminated, result, revealed: screen === "resolved" })}
+                    >
+                      <kbd className="mr-3 inline-block w-5 text-center text-xs text-[var(--text-dim)]">
+                        {i + 1}
+                      </kbd>
+                      {opt}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {eliminated !== null && screen === "question" && result && (
+                <div className="pop-in mt-4 rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-4 py-3">
+                  <p className="text-sm font-semibold text-[var(--accent)]">Not quite — try again.</p>
+                  <p className="reading mt-1 text-[0.95rem]">{result.teach}</p>
+                </div>
+              )}
+
+              {screen === "resolved" && result && (
+                <>
+                  <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-4 py-3">
+                    <p className="text-sm font-semibold" style={{ color: result.correct ? "var(--good)" : "var(--bad)" }}>
+                      {result.correct ? "Correct." : "The answer was:"}{" "}
+                      <span className="text-[var(--text)]">{question.options[result.correctIndex]}</span>
+                    </p>
+                    <p className="reading mt-2 text-[0.95rem]">{result.rationales[result.correctIndex]}</p>
+                    {!result.correct && chosen !== null && chosen !== result.correctIndex && (
+                      <p className="reading mt-2 text-[0.95rem] text-[var(--text-dim)]">
+                        You picked &ldquo;{question.options[chosen]}&rdquo; — {result.rationales[chosen]}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={nextTurn}
+                    className="mt-4 w-full rounded-lg bg-[var(--accent)] px-5 py-3 font-semibold text-black"
+                  >
+                    Next move <span className="opacity-60">(Enter)</span>
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {screen === "over" && rewards && (
+            <BattleOver state={state} rewards={rewards} profileId={profileId} zoneKey={zone.key} />
+          )}
+        </div>
       </section>
     </main>
   );
 }
 
-function optionClass(args: {
-  index: number;
-  chosen: number | null;
-  eliminated: number | null;
-  result: AnswerResult | null;
-  revealed: boolean;
-}): string {
-  const base =
-    "w-full rounded-lg border px-4 py-3 text-left transition disabled:cursor-default";
-
-  if (args.index === args.eliminated) {
-    return `${base} border-[var(--border)] bg-transparent text-[var(--text-dim)] line-through opacity-40`;
-  }
-
-  if (args.revealed && args.result) {
-    if (args.index === args.result.correctIndex) {
-      return `${base} border-[var(--good)] bg-[#0f2a18] text-[var(--text)]`;
-    }
-    if (args.index === args.chosen) {
-      return `${base} border-[var(--bad)] bg-[#2a1010] text-[var(--text)]`;
-    }
-    return `${base} border-[var(--border)] bg-transparent text-[var(--text-dim)]`;
-  }
-
-  return `${base} border-[var(--border)] bg-[var(--bg-raised)] hover:border-[var(--accent)]`;
-}
-
-function Combatant(props: {
-  name: string;
-  sub: string;
-  hp: number;
-  maxHp: number;
-  color: string;
-  flash: boolean;
-  glyph: string;
-  accent: string;
-  alignRight?: boolean;
+function BattleOver({
+  state, rewards, profileId, zoneKey,
+}: {
+  state: BattleState; rewards: Rewards; profileId: string; zoneKey: string;
 }) {
-  const pct = Math.max(0, (props.hp / props.maxHp) * 100);
+  const { outcome } = state;
 
   return (
-    <div className={`flex flex-1 flex-col gap-2 ${props.alignRight ? "items-end" : ""}`}>
-      <div
-        className={`flex h-20 w-20 items-center justify-center rounded-lg border text-4xl ${props.flash ? "shake" : ""}`}
-        style={{ borderColor: props.accent, color: props.accent, background: "var(--bg-panel)" }}
-        aria-hidden
-      >
-        {props.glyph}
-      </div>
-      <div className={`w-full ${props.alignRight ? "text-right" : ""}`}>
-        <p className="text-sm font-medium">{props.name}</p>
-        <p className="text-xs text-[var(--text-dim)]">{props.sub}</p>
-        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-raised)]">
-          <div
-            className="h-full transition-all duration-300"
-            style={{ width: `${pct}%`, background: props.color }}
-          />
-        </div>
+    <div className="pop-in text-center">
+      {outcome === "caught" && (
+        <p className="text-2xl font-black text-[var(--accent)]">
+          {state.enemy.name} caught!
+        </p>
+      )}
+      {outcome === "won" && (
+        <p className="text-2xl font-black text-[var(--good)]">{state.enemy.name} defeated</p>
+      )}
+      {outcome === "lost" && (
+        <>
+          <p className="text-2xl font-black text-[var(--bad)]">You were driven back.</p>
+          {/* Losing costs nothing but the walk back — see the no-punishment-spiral rule. */}
+          <p className="mt-1 text-sm text-[var(--text-dim)]">
+            Everything you learned this fight is kept.
+          </p>
+        </>
+      )}
+
+      <p className="mt-3 text-sm text-[var(--text-dim)]">
+        +{rewards.xp} XP{rewards.gold > 0 && ` · +${rewards.gold} gold`}
+      </p>
+
+      {rewards.levelsGained > 0 && (
+        <p className="mt-2 text-lg font-bold text-[var(--accent)]">
+          Level {rewards.newLevel}!
+        </p>
+      )}
+
+      {rewards.evolved.map((e) => (
+        <p key={e.creatureId} className="mt-2 text-lg font-bold text-[var(--good)]">
+          Evolved into {e.name}!
+        </p>
+      ))}
+
+      {rewards.unlockedZone && (
+        <p className="mt-2 text-sm font-semibold text-[var(--accent)]">
+          New zone unlocked.
+        </p>
+      )}
+
+      <div className="mt-5 flex justify-center gap-3">
+        <a
+          href={`/play/${profileId}?zone=${zoneKey}`}
+          className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-semibold text-black"
+        >
+          Next fight
+        </a>
+        <Link
+          href={`/map/${profileId}`}
+          className="rounded-lg border border-[var(--border)] px-5 py-2.5 hover:bg-[var(--bg-raised)]"
+        >
+          World map
+        </Link>
       </div>
     </div>
   );
+}
+
+function optionClass(a: {
+  index: number; chosen: number | null; eliminated: number | null;
+  result: AnswerResult | null; revealed: boolean;
+}): string {
+  const base = "w-full rounded-lg border px-4 py-3 text-left transition disabled:cursor-default";
+
+  if (a.index === a.eliminated) {
+    return `${base} border-[var(--border)] text-[var(--text-dim)] line-through opacity-40`;
+  }
+  if (a.revealed && a.result) {
+    if (a.index === a.result.correctIndex) return `${base} border-[var(--good)] bg-[#0f2a18]`;
+    if (a.index === a.chosen) return `${base} border-[var(--bad)] bg-[#2a1010]`;
+    return `${base} border-[var(--border)] text-[var(--text-dim)]`;
+  }
+  return `${base} border-[var(--border)] bg-[var(--bg-raised)] hover:border-[var(--accent)]`;
 }

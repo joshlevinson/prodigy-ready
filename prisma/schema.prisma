@@ -27,7 +27,8 @@ model Profile {
   attempts    Attempt[]
   skillStates SkillState[]
   itemStates  ItemState[]
-  companions  Companion[]
+  creatures   CaughtCreature[]
+  bounties    Bounty[]
   battles     Battle[]
 }
 
@@ -36,7 +37,7 @@ model Profile {
 model Skill {
   id     String @id @default(cuid())
   code   String @unique // e.g. "vocab.context-clues"
-  domain String // vocab | comprehension | grammar | inference
+  domain String // foundations | vocab | conventions | literature | informational
   name   String
   blurb  String
 
@@ -165,23 +166,59 @@ model Character {
   maxHp         Int    @default(40)
   /// Comma-separated gear keys. Deliberately not JSON — see portability contract.
   equipped      String @default("")
+  /// Comma-separated zone keys the player has unlocked.
+  unlockedZones String @default("foundations")
   currentZoneId String?
 
   profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
   zone    Zone?   @relation(fields: [currentZoneId], references: [id], onDelete: SetNull)
 }
 
-model Companion {
+/// A creature the player owns — a starter they began with or something they caught.
+/// The species itself lives in src/content/creatures.ts, not here: species are content,
+/// ownership is data. `stage` is denormalised from level so an evolution is a visible
+/// event we can celebrate rather than something recomputed silently on every read.
+model CaughtCreature {
   id         String   @id @default(cuid())
   profileId  String
   speciesKey String
   nickname   String
   level      Int      @default(1)
+  xp         Int      @default(0)
+  stage      Int      @default(1)
+  /// 0-2 when on the active team, null when benched.
+  teamSlot   Int?
   caughtAt   DateTime @default(now())
 
   profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
-  @@index([profileId])
+  @@index([profileId, teamSlot])
+  @@index([profileId, speciesKey])
+}
+
+/// A zone is one reading strand plus one elemental bias. Choosing where to explore IS
+/// choosing what to practise; the adaptive engine then steers difficulty within it.
+/// A daily bounty. Three are rolled per profile per day; `dayKey` is an ISO date so the
+/// set is stable across reloads without needing a scheduler.
+model Bounty {
+  id        String    @id @default(cuid())
+  profileId String
+  dayKey    String
+  /// win | catch | clean | streak
+  kind      String
+  /// Zone key when the bounty is zone-specific, otherwise empty.
+  zoneKey   String    @default("")
+  target    Int
+  progress  Int       @default(0)
+  goldReward Int
+  xpReward  Int
+  claimedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, dayKey, kind, zoneKey])
+  @@index([profileId, dayKey])
 }
 
 model Zone {
@@ -189,10 +226,14 @@ model Zone {
   key           String @unique
   name          String
   /// Zone names are flavor, never grade labels. See the dignity constraint in the plan.
+  blurb         String @default("")
   requiredLevel Int    @default(1)
-  /// Comma-separated skill domains this zone draws encounters from.
-  domains       String
-  tilemapKey    String
+  /// The single skill domain this zone draws questions from.
+  domain        String
+  /// Elemental bias of this zone's encounter table.
+  element       String
+  /// Display order on the world map.
+  ordinal       Int    @default(0)
 
   characters Character[]
   battles    Battle[]

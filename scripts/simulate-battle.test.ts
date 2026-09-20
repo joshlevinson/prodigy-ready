@@ -1,0 +1,82 @@
+import { describe, it, expect } from "vitest";
+import { runBatch } from "./simulate-battle";
+import { SPECIES } from "../src/content/creatures";
+
+/**
+ * Balance regression guards.
+ *
+ * These encode product promises, not implementation details. The first build was assembled
+ * from plausible-looking constants and was measured only after he called it boring; these
+ * assertions mean a tuning change that breaks the feel fails the build instead.
+ */
+
+const commonFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 1).map((s) => s.key);
+const rareFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 3).map((s) => s.key);
+
+describe("battle balance", () => {
+  it("runs a typical early fight in 6-12 questions", () => {
+    // Short enough to finish in a sitting, long enough that the Focus decision matters.
+    const r = runBatch({
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1,
+      accuracy: 0.77, policy: "naive", seed: 3,
+    });
+    expect(r.medianQuestions).toBeGreaterThanOrEqual(6);
+    expect(r.medianQuestions).toBeLessThanOrEqual(12);
+  });
+
+  it("lets a STRUGGLING reader still win most fights", () => {
+    // The load-bearing assertion in this file. He is four years behind and has already
+    // concluded he is bad at reading. A game that makes him lose half the time confirms it.
+    const r = runBatch({
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1,
+      accuracy: 0.6, policy: "naive", seed: 5,
+    });
+    expect(r.winRate).toBeGreaterThan(0.65);
+  });
+
+  it("still rewards reading well", () => {
+    // ...but not so forgiving that accuracy stops mattering.
+    const weak = runBatch({
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1,
+      accuracy: 0.55, policy: "naive", seed: 7,
+    });
+    const strong = runBatch({
+      teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1,
+      accuracy: 0.92, policy: "naive", seed: 7,
+    });
+    expect(strong.winRate).toBeGreaterThan(weak.winRate);
+    expect(strong.medianQuestions).toBeLessThan(weak.medianQuestions);
+  });
+
+  it("keeps rare mid-game encounters long but winnable", () => {
+    const r = runBatch({
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: rareFoes, level: 10,
+      accuracy: 0.77, policy: "naive", seed: 11,
+    });
+    expect(r.medianQuestions).toBeGreaterThanOrEqual(8);
+    expect(r.winRate).toBeGreaterThan(0.7);
+  });
+
+  it("pays off banking Focus for a strong heavy hit", () => {
+    // If saving up isn't better than spending every turn, the Focus economy is decoration.
+    const naive = runBatch({
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: rareFoes, level: 10,
+      accuracy: 0.77, policy: "naive", seed: 13,
+    });
+    const banker = runBatch({
+      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: rareFoes, level: 10,
+      accuracy: 0.77, policy: "banker", seed: 13,
+    });
+    expect(banker.medianQuestions).toBeLessThanOrEqual(naive.medianQuestions);
+  });
+
+  it("never strands the player with nothing worth casting", () => {
+    for (const policy of ["naive", "banker"] as const) {
+      const r = runBatch({
+        teamKeys: ["cinderpup", "frostkit"], enemyKeys: commonFoes, level: 5,
+        accuracy: 0.77, policy, seed: 17,
+      });
+      expect(r.strandedRate, `${policy} stranded`).toBeLessThan(0.05);
+    }
+  });
+});

@@ -7,43 +7,9 @@
 
 import { PrismaClient } from "../src/generated/prisma";
 import { SKILLS } from "../src/content/skills";
+import { ZONES } from "../src/content/zones";
 
 const prisma = new PrismaClient();
-
-/**
- * Zone names are flavor, never grade labels. A 13-year-old reading four years behind will
- * notice "Grade 4 Zone" instantly and stop playing — see the dignity constraint in the plan.
- */
-const ZONES = [
-  {
-    key: "emberwood",
-    name: "Emberwood Verge",
-    requiredLevel: 1,
-    domains: "vocab,grammar",
-    tilemapKey: "forest",
-  },
-  {
-    key: "ashfall",
-    name: "Ashfall Reach",
-    requiredLevel: 4,
-    domains: "vocab,inference",
-    tilemapKey: "wastes",
-  },
-  {
-    key: "tideworks",
-    name: "The Tideworks",
-    requiredLevel: 8,
-    domains: "grammar,inference",
-    tilemapKey: "coast",
-  },
-  {
-    key: "archive",
-    name: "The Drowned Archive",
-    requiredLevel: 12,
-    domains: "comprehension,inference",
-    tilemapKey: "ruins",
-  },
-];
 
 async function main() {
   for (const s of SKILLS) {
@@ -61,7 +27,16 @@ async function main() {
   }
 
   for (const z of ZONES) {
-    await prisma.zone.upsert({ where: { key: z.key }, create: z, update: z });
+    const row = {
+      key: z.key,
+      name: z.name,
+      blurb: z.blurb,
+      domain: z.domain,
+      element: z.element,
+      requiredLevel: z.requiredLevel,
+      ordinal: z.ordinal,
+    };
+    await prisma.zone.upsert({ where: { key: z.key }, create: row, update: row });
   }
 
   const skillCount = await prisma.skill.count();

@@ -29,6 +29,327 @@ const mcq = (
 ): Mcq4 => ({ type: "mcq4", stem, options, correctIndex, teach, rationales, hintEliminates });
 
 export const STARTER_ITEMS: Fixture[] = [
+  // ---- foundations: decoding ---------------------------------------------------------
+  // The entry zone, and for a reader four years behind this is frequently where the real
+  // bottleneck is. Nothing here is babyish — the words are ordinary, the task is mechanical.
+  {
+    skillCode: "fnd.syllables",
+    band: 2,
+    item: mcq(
+      "Where does the word \"napkin\" split into syllables?",
+      ["nap / kin", "na / pkin", "napk / in", "n / apkin"],
+      0,
+      "Two consonants sitting together in the middle usually split between them.",
+      [
+        "Correct split — the break falls between the two middle consonants.",
+        "Leaves \"pk\" starting the second part, which no English syllable does.",
+        "Puts both consonants in the first part and leaves a syllable with no starting sound.",
+        "Splits after a single letter, which leaves a piece that cannot be said on its own.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.syllables",
+    band: 4,
+    item: mcq(
+      "How many syllables are in \"temperature\" when most people say it out loud?",
+      ["Three", "Five", "Two", "Six"],
+      0,
+      "Say it at normal speed, not carefully — count the beats you actually make.",
+      [
+        "Most speakers say TEM-pruh-chur, collapsing the middle.",
+        "Counting every written vowel gives five, but speech does not sound them all.",
+        "Two is too few; the word has a clear beat after TEM and again at the end.",
+        "More beats than the word has letters to support.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.decoding",
+    band: 3,
+    item: mcq(
+      "Break \"unhelpful\" into its parts. Which shows them correctly?",
+      ["un + help + ful", "unh + elp + ful", "un + hel + pful", "u + nhelp + ful"],
+      0,
+      "Look for a whole word you already know sitting in the middle.",
+      [
+        "The base word is help, with un- on the front and -ful on the end.",
+        "Splits the base word apart and leaves pieces that mean nothing.",
+        "Cuts into the base word and leaves \"pful\", which is not an ending.",
+        "Breaks off a single letter that is not a prefix.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.decoding",
+    band: 5,
+    item: mcq(
+      "You have never seen the word \"disconnection\" before. What is the best first step?",
+      [
+        "Find the base word inside it",
+        "Sound out each letter one at a time",
+        "Guess from the first two letters",
+        "Skip it and keep reading",
+      ],
+      0,
+      "Long words are usually short words wearing extra parts.",
+      [
+        "Spotting connect turns a long word into one you already know.",
+        "Letter-by-letter works for short words but falls apart on long ones.",
+        "The first two letters of a long word rarely predict its meaning.",
+        "Sometimes reasonable, but the question asks how to read the word, not avoid it.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.spelling-patterns",
+    band: 3,
+    item: mcq(
+      "Which word follows the same spelling pattern as \"night\"?",
+      ["bright", "bite", "nite", "nut"],
+      0,
+      "Look at the letters that make the vowel sound, not just the sound itself.",
+      [
+        "Shares the -ight pattern exactly.",
+        "Same sound, but spelled with a silent e instead of -ight.",
+        "Sounds identical but is not a standard spelling.",
+        "Different vowel sound entirely.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.spelling-patterns",
+    band: 4,
+    item: mcq(
+      "Why does \"hoping\" drop the e but \"hopping\" doubles the p?",
+      [
+        "The vowel sound is different in each",
+        "Because one is older than the other",
+        "There is no reason, they are exceptions",
+        "The letter p is always doubled",
+      ],
+      0,
+      "Say both words out loud and listen to the o.",
+      [
+        "Hope has a long o, so the e drops; hop has a short o, so the consonant doubles to protect it.",
+        "Word age has nothing to do with spelling rules like this one.",
+        "This is one of the more reliable patterns in English, not an exception.",
+        "Doubling depends on the vowel sound, not on which letter it is.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.homophones",
+    band: 3,
+    item: mcq(
+      "The climber grabbed the ______ and pulled himself up. Which word fits?",
+      ["rope", "roap", "roped", "rop"],
+      0,
+      "Only one of these is a real spelling of the word you are hearing.",
+      [
+        "The standard spelling of the thing he grabbed.",
+        "Sounds right but uses a vowel team English does not use here.",
+        "A real word, but it describes an action already finished.",
+        "Missing the silent e, which would change the vowel sound.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.homophones",
+    band: 4,
+    item: mcq(
+      "Which sentence uses the right word?",
+      [
+        "The storm had a serious effect on the harbour.",
+        "The storm had a serious affect on the harbour.",
+        "The storm had a serious efect on the harbour.",
+        "The storm had a serious affekt on the harbour.",
+      ],
+      0,
+      "One of these two is normally the thing that happens; the other is normally the doing.",
+      [
+        "Effect is the result, and a result is what the storm left behind.",
+        "Affect is usually the verb — the storm affects the harbour, and the effect is what follows.",
+        "Right word, missing a letter.",
+        "Not a standard spelling of either word.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.word-building",
+    band: 3,
+    item: mcq(
+      "Add -less to \"use\". What is the new word and what does it mean?",
+      ["useless — having no use", "usless — barely used", "uselessly — in a useless way", "useful — having a use"],
+      0,
+      "Keep the base word whole and check what the ending does to it.",
+      [
+        "The base word stays intact and -less removes what it names.",
+        "Drops a letter from the base word, which the rule does not do here.",
+        "A real word, but it is an adverb and the question asks for the plain form.",
+        "Uses the opposite ending.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "fnd.word-building",
+    band: 5,
+    item: mcq(
+      "Which word is built from three parts?",
+      ["rebuilding", "builder", "building", "build"],
+      0,
+      "Count the pieces: a front, a base, and an end.",
+      [
+        "re + build + ing — a prefix, a base word, and an ending.",
+        "Two parts only: the base and an ending.",
+        "Also two parts: the base and an ending.",
+        "The base word on its own, with nothing added.",
+      ],
+      3,
+    ),
+  },
+
+  // ---- informational: short-stimulus comprehension -----------------------------------
+  // Full dungeon passages come from the generator. These carry a two-or-three sentence
+  // stimulus inside the stem, which is how short-form comprehension items are normally
+  // built, and keeps the zone playable before any passages exist.
+  {
+    skillCode: "comp.main-idea",
+    band: 4,
+    item: mcq(
+      "A great white shark can sense the faint electricity given off by a moving muscle. Special jelly-filled pores on its snout pick up signals from a fish buried in sand. It can find prey it has never seen.\n\nWhat is this mostly about?",
+      [
+        "How sharks find prey they cannot see",
+        "Why sharks live near sandy beaches",
+        "What great white sharks like to eat",
+        "How sharks move their muscles",
+      ],
+      0,
+      "Ask what all three sentences are working together to explain.",
+      [
+        "Every sentence builds toward this one idea.",
+        "Sand is mentioned once as a detail, not as the subject.",
+        "Prey is mentioned, but the passage is about detection rather than diet.",
+        "The muscles belong to the prey, not the shark.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "comp.key-details",
+    band: 3,
+    item: mcq(
+      "Megalodon teeth have been found on every continent except Antarctica. The largest measured just over seven inches. Most were shed while the animal was still alive, the way a modern shark sheds teeth constantly.\n\nHow big was the largest measured tooth?",
+      ["Just over seven inches", "About seven feet", "Around three inches", "The passage does not say"],
+      0,
+      "The number you need is stated directly in one of the sentences.",
+      [
+        "Stated in the second sentence.",
+        "Confuses inches with feet — a tooth that size would be longer than your arm.",
+        "A plausible shark-tooth size, but not the figure given.",
+        "The passage does give the measurement.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "comp.authors-purpose",
+    band: 5,
+    item: mcq(
+      "Every year people are told not to swim at dusk. Most ignore it. Dusk is exactly when the animals that sharks hunt come close to shore, and a swimmer in low light looks a great deal like a seal.\n\nWhy did the writer include the last sentence?",
+      [
+        "To explain why the warning exists",
+        "To describe what seals look like",
+        "To prove that sharks are dangerous",
+        "To suggest swimming earlier in the day",
+      ],
+      0,
+      "The first two sentences set up a problem. Ask what the last one does with it.",
+      [
+        "It supplies the reasoning behind advice the passage says people ignore.",
+        "Seals appear only as a comparison, not as the subject.",
+        "The passage explains a risk without arguing that sharks are dangerous in general.",
+        "Reasonable advice, but the writer never actually gives it.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "comp.cause-effect",
+    band: 4,
+    item: mcq(
+      "Orcas began hunting great white sharks off the South African coast. Within weeks, the sharks vanished from beaches where they had gathered for decades. Tourist boats that ran shark-watching trips had nothing to show.\n\nWhy did the tourist boats have nothing to show?",
+      [
+        "The sharks had left because orcas were hunting them",
+        "The orcas frightened away the tourists",
+        "The boats stopped running trips",
+        "The beaches were closed for the season",
+      ],
+      0,
+      "Follow the chain backwards: no sharks to show, so what happened to the sharks?",
+      [
+        "Orcas arrived, sharks left, the boats had nothing — each step causes the next.",
+        "Reverses who was frightened; the passage says nothing about the tourists.",
+        "The boats still ran, which is why having nothing to show mattered.",
+        "Closures are never mentioned.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "comp.text-structure",
+    band: 5,
+    item: mcq(
+      "First the diver checks her air. Then she signals her partner. Only after both have answered does she begin to descend, releasing air from her vest in short bursts.\n\nHow is this passage organised?",
+      [
+        "As a sequence of steps in order",
+        "As a comparison of two divers",
+        "As a problem and its solution",
+        "As a list of equipment",
+      ],
+      0,
+      "Notice the words that begin each sentence.",
+      [
+        "First, then, and only after signal a fixed order.",
+        "A partner is mentioned, but the two are never compared.",
+        "Nothing goes wrong, so there is no problem to solve.",
+        "Equipment appears, but the passage is built around the order of actions.",
+      ],
+      3,
+    ),
+  },
+  {
+    skillCode: "comp.cite-evidence",
+    band: 6,
+    item: mcq(
+      "Dunkleosteus had no teeth. Instead, two blades of bone in its jaw sharpened themselves each time the mouth closed. Bite-force estimates put it among the hardest bites ever measured.\n\nWhich line best supports the claim that Dunkleosteus was a formidable predator?",
+      [
+        "Bite-force estimates put it among the hardest bites ever measured",
+        "Two blades of bone in its jaw sharpened themselves each time",
+        "It had no teeth at all, only bone plates set in the jaw",
+        "The mouth closed on blades rather than on teeth",
+      ],
+      0,
+      "Which line would still convince someone who doubted the claim?",
+      [
+        "A measured comparison against every other known bite is the strongest evidence here.",
+        "Describes the mechanism but says nothing at all about how powerful it was.",
+        "Having no teeth sounds like a weakness unless you already know about the blades.",
+        "Restates the setup without offering any evidence of force.",
+      ],
+      3,
+    ),
+  },
+
   // ---- vocab.context-clues ----------------------------------------------------------
   {
     skillCode: "vocab.context-clues",
