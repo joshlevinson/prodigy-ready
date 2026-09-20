@@ -25,11 +25,17 @@ import { spellbookFor, type Spell } from "@/content/spells";
 import { type Element } from "@/content/elements";
 import { zoneBackground, type ZoneKey } from "@/content/assets";
 import { Sprite, ContactShadow } from "@/components/Sprite";
-import { CastFlare, DamageNumber, ImpactBurst, Projectile } from "@/components/battle/Effects";
+import {
+  CastFlare, DamageLayer, ImpactBurst, Projectile, type FloatingDamage,
+} from "@/components/battle/Effects";
+import { TurnBanner, type BannerTone } from "@/components/battle/TurnBanner";
+import { CatchSequence } from "@/components/battle/CatchSequence";
 import { FocusMeter, Nameplate, PlayerFigure } from "@/components/battle/Hud";
 import { SpellPicker } from "@/components/battle/SpellPicker";
 import type { PresentedItem } from "@/content/itemSchema";
 import { initAudio, isMuted, setMuted, sfx } from "@/lib/audio";
+import { createBeats, getSpeed, initPacing, setSpeed, type Speed } from "@/lib/pacing";
+import { turnTimeline, type CatchStage, type TurnFrame } from "@/server/engine/turnTimeline";
 
 interface ZoneView {
   key: ZoneKey;
@@ -56,7 +62,7 @@ interface Rewards {
   newLevel: number;
 }
 
-type Screen = "loading" | "choosing" | "question" | "resolved" | "over" | "empty";
+type Screen = "loading" | "choosing" | "question" | "resolving" | "resolved" | "over" | "empty";
 
 const ENEMY_ANCHOR = { x: 76, y: 32 };
 const PLAYER_ANCHOR = { x: 24, y: 62 };
@@ -82,24 +88,67 @@ export function Battle({
   // --- transient VFX ---
   const [projectile, setProjectile] = useState<Element | null>(null);
   const [impact, setImpact] = useState<{ element: Element; at: "enemy" | "player" } | null>(null);
-  const [damage, setDamage] = useState<
-    { amount: number; at: "enemy" | "player"; effectiveness: "strong" | "neutral" | "weak" } | null
-  >(null);
+  const [floats, setFloats] = useState<FloatingDamage[]>([]);
+  const [banner, setBanner] = useState<{ text: string; tone: BannerTone; element?: Element | null } | null>(null);
   const [flare, setFlare] = useState<Element | null>(null);
   const [shake, setShake] = useState<"" | "shake-sm" | "shake-lg">("");
   const [flinch, setFlinch] = useState<"enemy" | "player" | null>(null);
-  const [snaring, setSnaring] = useState(false);
 
   const [mute, setMute] = useState(false);
+  const [speed, setSpeedState] = useState<Speed>("normal");
+  // The catch is a stage on the timeline, not a component with its own timers. That
+  // removes the soft-lock hazard entirely — a self-timing component could fail to report
+  // completion and strand the battle; a frame list cannot.
+  const [catchStage, setCatchStage] = useState<CatchStage | null>(null);
 
   const seenRef = useRef<string[]>([]);
   const askedAtRef = useRef(Date.now());
   const bestStreakRef = useRef(0);
+  const floatIdRef = useRef(0);
+  const beatsRef = useRef(createBeats());
+  const playingRef = useRef(false);
 
   useEffect(() => {
     initAudio();
+    initPacing();
     setMute(isMuted());
+    setSpeedState(getSpeed());
   }, []);
+
+  /** Frames carry a sound to fire; this maps it onto the synth. */
+  const playSound = useCallback((sound: TurnFrame["sound"], element: Element | null) => {
+    if (!sound) return;
+    switch (sound.kind) {
+      case "cast": return sfx.cast(sound.element ?? element);
+      case "impact": return sfx.impact(sound.effectiveness);
+      case "hurt": return sfx.hurt();
+      case "snare": return sfx.snare();
+      case "thump": return sfx.select();
+      case "caught": return sfx.caught();
+      case "escaped": return sfx.escaped();
+    }
+  }, []);
+
+  /** Add a damage float that lives out its own animation, independent of any other. */
+  const pushFloat = useCallback(
+    (amount: number, side: "enemy" | "player", effectiveness: FloatingDamage["effectiveness"]) => {
+      const anchor = side === "enemy" ? ENEMY_ANCHOR : PLAYER_ANCHOR;
+      const id = ++floatIdRef.current;
+      setFloats((cur) => [
+        ...cur,
+        {
+          id,
+          amount,
+          effectiveness,
+          at: { x: window.innerWidth * (anchor.x / 100), y: window.innerHeight * 0.14 },
+        },
+      ]);
+      // Matches the damage-float animation; removing it early is what truncated the
+      // player's number before.
+      setTimeout(() => setFloats((cur) => cur.filter((f) => f.id !== id)), 1100);
+    },
+    [],
+  );
   const spellbook = spellbookFor(initialTeam.map((c) => c.element as Element));
 
   const you = active(state);
@@ -158,6 +207,7 @@ export function Battle({
     if (result.correct) sfx.correct();
     else sfx.wrong();
 
+    const stateBefore = state;
     const turn = resolveAnswer(state, {
       correct: result.correct,
       msElapsed: Date.now() - askedAtRef.current,
@@ -175,57 +225,51 @@ export function Battle({
 
     seenRef.current = [...seenRef.current, question.itemId];
     bestStreakRef.current = Math.max(bestStreakRef.current, turn.state.streak);
-    setState(turn.state);
-    void playEvents(turn.events, turn.state);
+    // Deliberately NOT setState here: the resolved state is applied inside playEvents at
+    // the moment of impact, so the health bar drains with the hit instead of before it.
+    void playEvents(turn.events, turn.state, stateBefore);
   }
 
   // ---- the spectacle, strictly after the answer ---------------------------------------------
 
-  async function playEvents(events: TurnEvent[], finalState: BattleState) {
-    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const element = pendingSpell?.element ?? null;
+  /**
+   * Play a turn by walking its frames.
+   *
+   * All the sequencing logic lives in `turnTimeline` as pure data, so what happens on a
+   * turn is asserted in tests with no clock and no DOM. This function only applies frames
+   * and waits — if a beat is wrong, the test catches it, not a screenshot.
+   */
+  async function playEvents(events: TurnEvent[], finalState: BattleState, before: BattleState) {
+    const beats = beatsRef.current;
+    const frames = turnTimeline(before, finalState, events, pendingSpell);
+    playingRef.current = true;
+    setScreen("resolving");
 
-    for (const ev of events) {
-      if (ev.type === "player-hit") {
-        sfx.cast(element);
-        if (element) {
-          setFlare(element);
-          setProjectile(element);
-          await wait(360);
-          setProjectile(null);
-          setImpact({ element, at: "enemy" });
-        }
-        sfx.impact(ev.effectiveness);
-        setFlinch("enemy");
-        setDamage({ amount: ev.damage, at: "enemy", effectiveness: ev.effectiveness });
-        setShake(ev.effectiveness === "strong" ? "shake-lg" : "shake-sm");
-        await wait(520);
-        setImpact(null);
-        setFlinch(null);
-        setShake("");
-        setFlare(null);
-      }
+    for (const frame of frames) {
+      setState(frame.state);
+      setBanner(frame.banner);
+      setProjectile(frame.projectile);
+      setImpact(frame.impact ? { element: frame.impact.element, at: frame.impact.side } : null);
+      setFlinch(frame.flinch);
+      setShake(frame.shake);
+      setFlare(frame.flare);
+      setCatchStage(frame.catchStage);
 
-      if (ev.type === "catch-attempt") {
-        sfx.snare();
-        setSnaring(true);
-        await wait(1000);
-        (ev.success ? sfx.caught : sfx.escaped)();
-        setSnaring(false);
-      }
+      for (const spawn of frame.spawns) pushFloat(spawn.amount, spawn.side, spawn.effectiveness);
+      playSound(frame.sound, pendingSpell?.element ?? null);
 
-      if (ev.type === "enemy-hit") {
-        sfx.hurt();
-        setFlinch("player");
-        setDamage({ amount: ev.damage, at: "player", effectiveness: "neutral" });
-        setShake("shake-sm");
-        await wait(480);
-        setFlinch(null);
-        setShake("");
-      }
+      await beats.wait(frame.holdMs);
     }
 
-    setDamage(null);
+    setBanner(null);
+    setProjectile(null);
+    setImpact(null);
+    setFlinch(null);
+    setShake("");
+    setFlare(null);
+    setCatchStage(null);
+    playingRef.current = false;
+    setState(finalState);
 
     if (finalState.outcome) {
       await finishBattle(finalState);
@@ -269,8 +313,20 @@ export function Battle({
 
   // ---- keyboard ------------------------------------------------------------------------------
 
+  /** Jump to the end of whatever beat is playing. Keeps a slower turn from being a tax. */
+  const skipBeat = useCallback(() => {
+    if (playingRef.current) beatsRef.current.skip();
+  }, []);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (screen === "resolving") {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          skipBeat();
+        }
+        return;
+      }
       if (screen === "question" && chosen === null) {
         const n = Number(e.key);
         if (n >= 1 && n <= 4 && n - 1 !== eliminated) void answer(n - 1);
@@ -311,9 +367,13 @@ export function Battle({
       </div>
 
       {flare && <CastFlare element={flare} />}
+      {banner && <TurnBanner text={banner.text} tone={banner.tone} element={banner.element} />}
 
       {/* ---- the arena ---- */}
-      <section className="relative h-[46vh] min-h-[330px]">
+      <section
+        className="relative h-[46vh] min-h-[330px]"
+        onClick={screen === "resolving" ? skipBeat : undefined}
+      >
         <div className="absolute left-4 top-4 z-20 flex flex-col gap-2">
           <Nameplate
             name={you.name} level={you.level} element={you.element}
@@ -334,19 +394,32 @@ export function Battle({
           )}
         </div>
 
-        <button
-          onClick={() => {
-            const next = !mute;
-            setMuted(next);
-            setMute(next);
-            if (!next) sfx.select();
-          }}
-          className="absolute bottom-2 right-3 z-30 rounded px-2 py-1 text-lg opacity-50 transition hover:opacity-100"
-          title={mute ? "Sound off" : "Sound on"}
-          aria-label={mute ? "Turn sound on" : "Turn sound off"}
-        >
-          {mute ? "🔇" : "🔊"}
-        </button>
+        <div className="absolute bottom-2 right-3 z-30 flex items-center gap-1">
+          <button
+            onClick={() => {
+              const next: Speed = speed === "normal" ? "fast" : "normal";
+              setSpeed(next);
+              setSpeedState(next);
+            }}
+            className="rounded px-2 py-1 text-xs font-bold opacity-50 transition hover:opacity-100"
+            title="Animation speed"
+          >
+            {speed === "fast" ? "▶▶" : "▶"}
+          </button>
+          <button
+            onClick={() => {
+              const next = !mute;
+              setMuted(next);
+              setMute(next);
+              if (!next) sfx.select();
+            }}
+            className="rounded px-2 py-1 text-lg opacity-50 transition hover:opacity-100"
+            title={mute ? "Sound off" : "Sound on"}
+            aria-label={mute ? "Turn sound on" : "Turn sound off"}
+          >
+            {mute ? "🔇" : "🔊"}
+          </button>
+        </div>
 
         {state.streak >= 3 && !quiet && (
           <div className="streak-pulse absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-[var(--accent)] bg-black/70 px-3 py-1">
@@ -359,7 +432,23 @@ export function Battle({
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: pct(ENEMY_ANCHOR).x, top: pct(ENEMY_ANCHOR).y }}
         >
-          <div className={`relative ${flinch === "enemy" ? "hit-flinch" : quiet ? "" : "idle-bob"} ${snaring ? "snare-shudder" : ""}`}>
+          <div
+            className={`relative ${
+              catchStage === "drawing"
+                ? "drawn-in"
+                : catchStage === "caught"
+                  ? "opacity-0"
+                  : catchStage === "escaped"
+                    ? "snap-back"
+                    : catchStage
+                      ? "opacity-0"
+                      : flinch === "enemy"
+                        ? "hit-flinch"
+                        : quiet
+                          ? ""
+                          : "idle-bob"
+            }`}
+          >
             <Sprite
               speciesKey={state.enemy.speciesKey}
               spriteKey={state.enemy.spriteKey}
@@ -410,12 +499,14 @@ export function Battle({
           />
         )}
 
-        {damage && (
-          <DamageNumber
-            amount={damage.amount}
-            effectiveness={damage.effectiveness}
+        <DamageLayer floats={floats} />
+
+        {catchStage && (
+          <CatchSequence
+            stage={catchStage}
+            targetName={state.enemy.name}
             at={{
-              x: window.innerWidth * ((damage.at === "enemy" ? ENEMY_ANCHOR.x : PLAYER_ANCHOR.x) / 100),
+              x: window.innerWidth * (ENEMY_ANCHOR.x / 100),
               y: window.innerHeight * 0.14,
             }}
           />
@@ -433,6 +524,7 @@ export function Battle({
               focus={state.focus}
               enemyElement={state.enemy.element}
               canSnare={canSnare(state)}
+              catchChance={catchChance(state.enemy, state.streak)}
               onPick={pickSpell}
             />
           )}
@@ -447,6 +539,13 @@ export function Battle({
                 Back to the map
               </Link>
             </div>
+          )}
+
+          {screen === "resolving" && (
+            <p className="text-center text-sm text-[var(--text-dim)]">
+              {result?.correct ? "Correct" : "Not this time"}
+              <span className="ml-2 opacity-60">· click or press space to speed up</span>
+            </p>
           )}
 
           {question && (screen === "question" || screen === "resolved") && (

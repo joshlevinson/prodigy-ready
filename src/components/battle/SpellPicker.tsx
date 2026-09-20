@@ -25,6 +25,7 @@ export function SpellPicker({
   focus,
   enemyElement,
   canSnare,
+  catchChance,
   onPick,
   disabled = false,
 }: {
@@ -32,6 +33,8 @@ export function SpellPicker({
   focus: number;
   enemyElement: Element;
   canSnare: boolean;
+  /** 0-1. Shown on the button so spending Focus on a catch is an informed choice. */
+  catchChance: number;
   onPick: (spell: Spell) => void;
   disabled?: boolean;
 }) {
@@ -61,6 +64,7 @@ export function SpellPicker({
             focus={focus}
             disabled={disabled}
             onPick={onPick}
+            chance={catchChance}
             spell={spellbook.find((s) => s.kind === "snare")}
           />
         )}
@@ -119,24 +123,30 @@ function SpellButton({
 }
 
 function SnareButton({
-  spell, focus, disabled, onPick,
+  spell, focus, disabled, chance, onPick,
 }: {
-  spell: Spell | undefined; focus: number; disabled: boolean; onPick: (s: Spell) => void;
+  spell: Spell | undefined; focus: number; disabled: boolean; chance: number;
+  onPick: (s: Spell) => void;
 }) {
   if (!spell) return null;
   const affordable = canAfford(spell, focus);
+  const odds = Math.round(chance * 100);
 
   return (
     <button
       onClick={() => onPick(spell)}
       disabled={disabled || !affordable}
-      title="Try to catch this creature"
-      className="col-span-2 flex items-center gap-2 rounded-lg border border-[var(--accent)] bg-[var(--accent)]/15 px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-35 sm:col-span-1"
+      title="Throw a binding sigil and try to catch this creature"
+      className="col-span-2 flex items-center gap-2 rounded-lg border-2 border-[var(--accent)] bg-[var(--accent)]/20 px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-35"
     >
       <span className="w-[26px] text-center text-lg" aria-hidden>◎</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-[var(--accent)]">Snare</span>
-        <span className="block text-[11px] text-[var(--text-dim)]">{spell.focusCost} focus</span>
+        <span className="block text-sm font-bold text-[var(--accent)]">
+          Catch <span className="tabular-nums">· {odds}%</span>
+        </span>
+        <span className="block text-[11px] text-[var(--text-dim)]">
+          {spell.focusCost} focus · weaken it further to improve the odds
+        </span>
       </span>
     </button>
   );

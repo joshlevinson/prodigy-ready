@@ -1,0 +1,259 @@
+/**
+ * A turn, as data.
+ *
+ * WHY THIS EXISTS. Turn presentation used to be an async function in the React component
+ * that interleaved `setState` with `await wait(...)`. That function *was* the timeline, so
+ * the only way to ask "what is on screen 2 seconds in?" was to open a browser, play a
+ * fight by hand, and screenshot it. Three real bugs shipped behind that:
+ *
+ *   - two damage numbers written to one state slot, so the first was destroyed mid-float
+ *   - the fully-resolved state applied at the first impact, so the player's health
+ *     dropped before the enemy had visibly attacked
+ *   - a catch step that could fail to emit completion, soft-locking the battle
+ *
+ * Not one of those is a question about pixels. They are all assertions about what is true
+ * at step N — so the timeline becomes a pure array of frames that a test can walk with no
+ * clock, no DOM and no browser, and the component becomes a dumb player of those frames.
+ *
+ * The catch sequence is folded in here too, rather than being a component with its own
+ * timers. That removes the soft-lock hazard by construction instead of testing for it.
+ */
+
+import type { Element } from "@/content/elements";
+import type { Spell } from "@/content/spells";
+import type { BattleState, TurnEvent } from "./battle";
+
+export type BannerTone = "player" | "enemy" | "callout";
+export type Effectiveness = "strong" | "neutral" | "weak";
+export type CatchStage = "drawing" | "held" | "shake1" | "shake2" | "shake3" | "caught" | "escaped";
+
+export interface DamageSpawn {
+  amount: number;
+  side: "enemy" | "player";
+  effectiveness: Effectiveness;
+}
+
+export interface TurnFrame {
+  /** A label naming the beat. Tests read these; it also makes failures legible. */
+  label: string;
+  /** How the battle should APPEAR during this frame — not the final state. */
+  state: BattleState;
+  banner: { text: string; tone: BannerTone; element?: Element | null } | null;
+  /** Damage numbers that begin their float at the start of this frame. */
+  spawns: DamageSpawn[];
+  projectile: Element | null;
+  impact: { element: Element; side: "enemy" | "player" } | null;
+  flinch: "enemy" | "player" | null;
+  shake: "" | "shake-sm" | "shake-lg";
+  flare: Element | null;
+  /** Null when no catch is in progress. */
+  catchStage: CatchStage | null;
+  /** Sound to fire as this frame begins. */
+  sound:
+    | { kind: "cast"; element: Element | null }
+    | { kind: "impact"; effectiveness: Effectiveness }
+    | { kind: "hurt" }
+    | { kind: "snare" }
+    | { kind: "thump" }
+    | { kind: "caught" }
+    | { kind: "escaped" }
+    | null;
+  /** How long this frame is held before the next, pre-speed-scaling. */
+  holdMs: number;
+}
+
+/** Beat durations, in one place so the rhythm of a turn is readable and tunable. */
+export const BEAT = {
+  answerSettles: 550,
+  announce: 600,
+  projectile: 340,
+  strike: 750,
+  hold: 400,
+  callout: 450,
+  announceEnemy: 500,
+  enemyStrike: 600,
+  holdShort: 350,
+  catchBind: 620,
+  catchDraw: 700,
+  catchShake: 430,
+  catchRest: 480,
+  catchResult: 1100,
+} as const;
+
+const EMPTY = {
+  banner: null,
+  spawns: [] as DamageSpawn[],
+  projectile: null,
+  impact: null,
+  flinch: null,
+  shake: "" as const,
+  flare: null,
+  catchStage: null,
+  sound: null,
+};
+
+/**
+ * Expand a resolved turn into the frames that present it.
+ *
+ * `before` is the state as it looked when the question was asked; `after` is what the
+ * engine produced. Health is applied INCREMENTALLY across frames — never by dropping
+ * `after` in at the first impact, which is what leaked the enemy's counterattack onto the
+ * player's health bar before the enemy had done anything.
+ */
+export function turnTimeline(
+  before: BattleState,
+  after: BattleState,
+  events: readonly TurnEvent[],
+  spell: Spell | null,
+): TurnFrame[] {
+  const frames: TurnFrame[] = [];
+  let shown = before;
+  const element = spell?.element ?? null;
+
+  const push = (label: string, holdMs: number, over: Partial<TurnFrame> = {}) => {
+    frames.push({ label, state: shown, holdMs, ...EMPTY, ...over });
+  };
+
+  // The answer lands. Nothing moves — he reads whether he got it.
+  push("answer-settles", BEAT.answerSettles);
+
+  for (const ev of events) {
+    switch (ev.type) {
+      case "hint-offered":
+        // Handled by the question UI, not by the turn presentation.
+        break;
+
+      case "player-hit": {
+        const attacker = shown.team[shown.activeIndex];
+        push("announce-player", BEAT.announce, {
+          banner: {
+            text: `${attacker.name} uses ${spell?.name ?? "Strike"}`,
+            tone: "player",
+            element,
+          },
+          sound: { kind: "cast", element },
+          flare: element,
+        });
+
+        if (element) {
+          push("projectile", BEAT.projectile, { projectile: element, flare: element });
+        }
+
+        // Only the ENEMY's health moves here.
+        shown = {
+          ...shown,
+          enemy: { ...shown.enemy, hp: Math.max(0, shown.enemy.hp - ev.damage) },
+          focus: after.focus,
+          streak: after.streak,
+        };
+        push("player-strike", BEAT.strike, {
+          impact: element ? { element, side: "enemy" } : null,
+          flinch: "enemy",
+          spawns: [{ amount: ev.damage, side: "enemy", effectiveness: ev.effectiveness }],
+          shake: ev.effectiveness === "strong" ? "shake-lg" : "shake-sm",
+          sound: { kind: "impact", effectiveness: ev.effectiveness },
+          flare: element,
+        });
+
+        push("hold", BEAT.hold);
+
+        if (ev.effectiveness !== "neutral") {
+          push("callout", BEAT.callout, {
+            banner: {
+              text: ev.effectiveness === "strong" ? "Super effective!" : "Not very effective",
+              tone: "callout",
+            },
+          });
+        }
+        break;
+      }
+
+      case "spell-fizzled":
+        push("fizzle", BEAT.announce, {
+          banner: { text: `${spell?.name ?? "The spell"} fizzled`, tone: "enemy" },
+        });
+        break;
+
+      case "guard-raised":
+        push("guard", BEAT.announce, {
+          banner: { text: `${shown.team[shown.activeIndex].name} braces`, tone: "player" },
+        });
+        break;
+
+      case "catch-attempt": {
+        push("catch-bind", BEAT.catchBind, {
+          banner: { text: `${shown.enemy.name} is bound!`, tone: "callout" },
+          sound: { kind: "snare" },
+        });
+        push("catch-draw", BEAT.catchDraw, { catchStage: "drawing" });
+
+        // Three shakes with silence between. The silence is the mechanism — it is what
+        // makes the third shake tense rather than just another frame.
+        for (const stage of ["shake1", "shake2", "shake3"] as const) {
+          push(`catch-${stage}`, BEAT.catchShake, {
+            catchStage: stage,
+            sound: { kind: "thump" },
+          });
+          push(`catch-rest-after-${stage}`, BEAT.catchRest, { catchStage: "held" });
+        }
+
+        push("catch-result", BEAT.catchResult, {
+          catchStage: ev.success ? "caught" : "escaped",
+          sound: ev.success ? { kind: "caught" } : { kind: "escaped" },
+        });
+        break;
+      }
+
+      case "enemy-hit": {
+        push("announce-enemy", BEAT.announceEnemy, {
+          banner: { text: `${shown.enemy.name} strikes back`, tone: "enemy" },
+        });
+
+        // Only OUR health moves here.
+        shown = {
+          ...shown,
+          team: shown.team.map((c, i) =>
+            i === shown.activeIndex ? { ...c, hp: Math.max(0, c.hp - ev.damage) } : c,
+          ),
+        };
+        push("enemy-strike", BEAT.enemyStrike, {
+          flinch: "player",
+          spawns: [{ amount: ev.damage, side: "player", effectiveness: "neutral" }],
+          shake: "shake-sm",
+          sound: { kind: "hurt" },
+        });
+        push("hold-short", BEAT.holdShort);
+        break;
+      }
+
+      case "creature-fainted": {
+        const downed = after.team.find((c) => c.id === ev.combatantId);
+        push("fainted", BEAT.announce, {
+          banner: { text: `${downed?.name ?? "Your creature"} is down`, tone: "enemy" },
+        });
+        break;
+      }
+
+      case "swapped-in": {
+        const next = after.team.find((c) => c.id === ev.combatantId);
+        shown = { ...shown, activeIndex: after.activeIndex };
+        push("swap", BEAT.announce, {
+          banner: { text: `${next?.name ?? "Next up"} steps in`, tone: "player" },
+        });
+        break;
+      }
+
+      case "enemy-defeated":
+      case "player-defeated":
+        // The outcome screen covers these; no extra beat needed.
+        break;
+    }
+  }
+
+  return frames;
+}
+
+/** Total duration of a turn, pre-speed-scaling. Useful for asserting pacing. */
+export function timelineDuration(frames: readonly TurnFrame[]): number {
+  return frames.reduce((sum, f) => sum + f.holdMs, 0);
+}

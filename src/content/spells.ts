@@ -53,12 +53,15 @@ export const STRIKE: Spell = {
  */
 export const SNARE: Spell = {
   key: "snare",
-  name: "Snare",
+  // Named "Snare" originally, which was thematic at the cost of being understood — he
+  // had to guess what the button did. The key stays `snare` so saved data and tests
+  // don't churn; only the label he reads changes.
+  name: "Catch",
   element: null,
   kind: "snare",
   focusCost: 2,
   power: 0,
-  blurb: "Try to catch a weakened creature.",
+  blurb: "Try to catch this weakened creature.",
 };
 
 export const GUARD: Spell = {

@@ -95,6 +95,31 @@ export function ImpactBurst({
   );
 }
 
+export interface FloatingDamage {
+  /** Unique per instance so React keeps each float mounted for its full animation. */
+  id: number;
+  amount: number;
+  at: { x: number; y: number };
+  effectiveness: "strong" | "neutral" | "weak";
+}
+
+/**
+ * Several damage numbers at once.
+ *
+ * This was a single state slot, written for the player's hit and then overwritten ~200ms
+ * later by the enemy's. The player's number was destroyed mid-float and never finished —
+ * which is a large part of why he could not tell his correct answer had attacked anything.
+ */
+export function DamageLayer({ floats }: { floats: FloatingDamage[] }) {
+  return (
+    <>
+      {floats.map((f) => (
+        <DamageNumber key={f.id} amount={f.amount} at={f.at} effectiveness={f.effectiveness} />
+      ))}
+    </>
+  );
+}
+
 /** Floating damage number. Crits are bigger and gold; weak hits are small and grey. */
 export function DamageNumber({
   amount,
