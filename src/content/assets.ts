@@ -12,6 +12,8 @@
 
 import { ELEMENTS, type Element } from "./elements";
 import { SPECIES, type Species } from "./creatures";
+// Value import is safe: zones.ts only takes ZoneKey from here, and takes it as a type.
+import { ZONES } from "./zones";
 
 const ROOT = "/assets";
 
@@ -56,13 +58,23 @@ export function elementProjectile(element: Element): string {
   return `${ROOT}/effects/${element}_shot.webp`;
 }
 
-/** Impact animation frames, played in order on the struck target. */
+/**
+ * Impact animation frames, played in order on the struck target.
+ *
+ * These come from `effects/impact/`, NOT from `effects/<element>_N.webp`. The shipped
+ * files are sprite SHEETS of roughly three rows, and the rows are different elements —
+ * `ember_1.webp` holds ember, frost and storm bursts. Rendering a whole sheet as one
+ * image put "partially cut off splashes from other projectile types" on screen.
+ *
+ * `scripts/assets/extract-effects.ts` cuts each sheet into single-element frames; re-run
+ * it (`npm run assets:effects`) if the source art is replaced.
+ */
 export const IMPACT_FRAME_COUNT = 3;
 
 export function elementImpactFrames(element: Element): string[] {
   return Array.from(
     { length: IMPACT_FRAME_COUNT },
-    (_, i) => `${ROOT}/effects/${element}_${i + 1}.webp`,
+    (_, i) => `${ROOT}/effects/impact/${element}_${i + 1}.webp`,
   );
 }
 
@@ -80,6 +92,11 @@ export type ZoneKey = (typeof ZONE_KEYS)[number];
 
 export function zoneBackground(zone: ZoneKey): string {
   return `${ROOT}/backgrounds/${zone}.webp`;
+}
+
+/** The route art a run is walked across. Not every zone has one painted yet. */
+export function zoneRouteArt(zone: ZoneKey): string {
+  return `${ROOT}/routes/${zone}.webp`;
 }
 
 export function zoneIcon(zone: ZoneKey): string {
@@ -120,6 +137,11 @@ export function allAssetPaths(): string[] {
 
   for (const zone of ZONE_KEYS) {
     paths.push(zoneBackground(zone), zoneIcon(zone));
+  }
+
+  // Route art is painted zone by zone; a zone only claims one once the file is in.
+  for (const zone of ZONES) {
+    if (zone.route) paths.push(zoneRouteArt(zone.key));
   }
 
   for (const species of SPECIES) {

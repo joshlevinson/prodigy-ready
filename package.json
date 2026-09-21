@@ -21,7 +21,10 @@
     "content:report": "tsx scripts/generate/report.ts",
     "content:fixtures": "tsx scripts/generate/import-fixtures.ts",
     "postinstall": "prisma generate",
-    "sim:battle": "tsx scripts/simulate-battle.ts"
+    "sim:battle": "tsx scripts/simulate-battle.ts",
+    "assets:effects": "tsx scripts/assets/extract-effects.ts",
+    "assets:webp": "tsx scripts/assets/to-webp.ts",
+    "assets:sprites": "tsx scripts/assets/cut-sprites.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",

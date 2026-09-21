@@ -129,6 +129,85 @@ describe("a turn is legible", () => {
   });
 });
 
+describe("an enemy attack is animated, not just a wiggle", () => {
+  /**
+   * The complaint that prompted this: "there's no animated attack when an enemy attacks
+   * my creature, only my creature shakes a little bit." An enemy hit used to emit one
+   * frame — a small shake on the defender — so you could see that something happened but
+   * not that anything had attacked you. It now uses the same beats as a player attack.
+   */
+  function enemyTurn() {
+    // Miss twice so the spell fizzles and the pack gets a clean swing at us.
+    const start = newBattle([mob()], foe("frost", { attack: 12 }));
+    const missed = playTurn(start, "strike", { correct: false });
+    const turn = resolveAnswer(missed.turn.state, {
+      correct: false, msElapsed: 5000, isPassageItem: true,
+    });
+    return turnTimeline(missed.turn.state, turn.state, turn.events, spellFor("strike"));
+  }
+
+  it("telegraphs before it commits", () => {
+    const frames = enemyTurn();
+    const windup = frames.find((f) => f.lunge?.phase === "windup");
+    const strike = frames.findIndex((f) => f.lunge?.phase === "strike");
+
+    expect(windup, "no wind-up: the hit arrives with no warning").toBeDefined();
+    expect(frames.indexOf(windup!)).toBeLessThan(strike);
+    expect(windup!.holdMs).toBeGreaterThan(150);
+  });
+
+  it("makes the ATTACKER move, not only the defender", () => {
+    // The whole complaint: only the victim animated.
+    const frames = enemyTurn();
+    const lunging = frames.filter((f) => f.lunge !== null).map((f) => f.lunge!.combatantId);
+    expect(new Set(lunging)).toEqual(new Set(["e1"]));
+  });
+
+  it("sends a projectile from the attacker to the defender", () => {
+    const frames = enemyTurn();
+    const shot = frames.find((f) => f.projectile !== null)?.projectile;
+
+    expect(shot, "no projectile on an enemy attack").toBeDefined();
+    expect(shot!.fromId).toBe("e1");
+    expect(shot!.toId).toBe("p1");
+    expect(shot!.element).toBe("frost"); // the attacker's element, not ours
+  });
+
+  it("lands an impact burst on the defender", () => {
+    const frames = enemyTurn();
+    const impact = frames.find((f) => f.impact?.side === "player")?.impact;
+    expect(impact, "the hit never visibly lands").toBeDefined();
+    expect(impact!.combatantId).toBe("p1");
+    expect(impact!.element).toBe("frost");
+  });
+
+  it("shakes harder for a bigger bite", () => {
+    const light = newBattle([mob({ maxHp: 400, hp: 400 })], foe("frost", { attack: 6 }));
+    const heavy = newBattle([mob({ maxHp: 40, hp: 40 })], foe("frost", { attack: 30 }));
+
+    const shakeFor = (start: BattleState) => {
+      const missed = playTurn(start, "strike", { correct: false });
+      const turn = resolveAnswer(missed.turn.state, {
+        correct: false, msElapsed: 5000, isPassageItem: true,
+      });
+      const frames = turnTimeline(missed.turn.state, turn.state, turn.events, spellFor("strike"));
+      return frames.find((f) => f.label === "enemy-strike")?.shake;
+    };
+
+    expect(shakeFor(light)).toBe("shake-sm");
+    expect(shakeFor(heavy)).toBe("shake-lg");
+  });
+
+  it("gives an enemy attack about as many beats as one of ours", () => {
+    // Symmetry is the point — if their turn is half the length it reads as an afterthought.
+    const enemy = enemyTurn().filter((f) => f.label.startsWith("enemy-"));
+    const ours = playTurn(newBattle([mob()], foe("frost")), "ember-bolt").frames
+      .filter((f) => f.label.includes("player") || f.label === "projectile");
+
+    expect(enemy.length).toBeGreaterThanOrEqual(ours.length - 1);
+  });
+});
+
 describe("the catch sequence", () => {
   const weakened = () => ({
     ...newBattle([mob()], foe("frost", { hp: 20, maxHp: 200 })),

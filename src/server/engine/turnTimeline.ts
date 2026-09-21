@@ -43,7 +43,14 @@ export interface TurnFrame {
   banner: { text: string; tone: BannerTone; element?: Element | null } | null;
   /** Damage numbers that begin their float at the start of this frame. */
   spawns: DamageSpawn[];
-  projectile: Element | null;
+  /**
+   * A projectile in flight, with its route. Carrying the endpoints here rather than
+   * hardcoding "player to enemy" in the component is what lets an ENEMY attack be
+   * animated the same way a player attack is.
+   */
+  projectile: { element: Element; fromId: string; toId: string } | null;
+  /** An attacker winding up or driving forward. */
+  lunge: { combatantId: string; phase: "windup" | "strike" } | null;
   impact: { element: Element; side: "enemy" | "player"; combatantId: string } | null;
   flinch: { side: "enemy" | "player"; combatantId: string } | null;
   shake: "" | "shake-sm" | "shake-lg";
@@ -71,6 +78,8 @@ export const BEAT = {
   answerSettles: 550,
   announce: 600,
   projectile: 340,
+  /** The telegraph before an attack commits. */
+  windup: 260,
   strike: 750,
   hold: 400,
   callout: 450,
@@ -88,6 +97,7 @@ const EMPTY = {
   banner: null,
   spawns: [] as DamageSpawn[],
   projectile: null,
+  lunge: null,
   impact: null,
   flinch: null,
   shake: "" as const,
@@ -141,9 +151,16 @@ export function turnTimeline(
           flare: element,
         });
 
-        if (element) {
-          push("projectile", BEAT.projectile, { projectile: element, flare: element });
-        }
+        push("player-windup", BEAT.windup, {
+          lunge: { combatantId: attacker.id, phase: "windup" },
+          flare: element,
+        });
+
+        push("projectile", BEAT.projectile, {
+          lunge: { combatantId: attacker.id, phase: "strike" },
+          ...(element ? { projectile: { element, fromId: attacker.id, toId: struck.id } } : {}),
+          flare: element,
+        });
 
         // Only the struck ENEMY's health moves here.
         shown = {
@@ -223,9 +240,26 @@ export function turnTimeline(
       }
 
       case "enemy-hit": {
+        // An enemy attack is built from the SAME beats as the player's — announce, wind
+        // up, travel, land. It used to be a single small shake on our creature, which
+        // read as "something happened" rather than "it attacked me".
         const attacker = shown.enemies.find((e) => e.id === ev.sourceId) ?? shown.enemies[0];
+        const defender = shown.team[shown.activeIndex];
+
         push("announce-enemy", BEAT.announceEnemy, {
           banner: { text: `${attacker.name} strikes back`, tone: "enemy" },
+        });
+
+        // Telegraph: pull back before committing, so the hit is something you see coming.
+        push("enemy-windup", BEAT.windup, {
+          lunge: { combatantId: attacker.id, phase: "windup" },
+          flare: attacker.element,
+        });
+
+        push("enemy-lunge", BEAT.projectile, {
+          lunge: { combatantId: attacker.id, phase: "strike" },
+          projectile: { element: attacker.element, fromId: attacker.id, toId: defender.id },
+          flare: attacker.element,
         });
 
         // Only OUR health moves here.
@@ -235,16 +269,20 @@ export function turnTimeline(
             i === shown.activeIndex ? { ...c, hp: Math.max(0, c.hp - ev.damage) } : c,
           ),
         };
+
+        // Shake scales with how much it hurt, so a big hit lands like one.
+        const bite = ev.damage / Math.max(1, defender.maxHp);
         push("enemy-strike", BEAT.enemyStrike, {
-          flinch: { side: "player", combatantId: shown.team[shown.activeIndex].id },
+          impact: { element: attacker.element, side: "player", combatantId: defender.id },
+          flinch: { side: "player", combatantId: defender.id },
           spawns: [
             {
               amount: ev.damage, side: "player", effectiveness: "neutral",
-              combatantId: shown.team[shown.activeIndex].id,
+              combatantId: defender.id,
             },
           ],
-          shake: "shake-sm",
-          sound: { kind: "hurt" },
+          shake: bite >= 0.18 ? "shake-lg" : "shake-sm",
+          sound: { kind: "impact", effectiveness: "neutral" },
         });
         push("hold-short", BEAT.holdShort);
         break;

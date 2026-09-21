@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Battle } from "../Battle";
+import { setBattleRng } from "@/server/engine/flow/battleMachine";
 import type { Combatant } from "@/server/engine/battle";
 
 /**
@@ -132,8 +133,13 @@ describe("catching the last creature", () => {
         };
       },
     })));
-    // Make the catch land every time; the roll is the only nondeterminism in the path.
-    vi.spyOn(Math, "random").mockReturnValue(0);
+    // Make the catch land every time.
+    //
+    // NOT via vi.spyOn(Math, "random"): the machine captures Math.random into a
+    // module-level reference at import time, so a later spy never applies. This test
+    // was passing on luck — at 4/60 health the real catch chance is ~76%, so it went
+    // green most runs and failed the rest. setBattleRng is the actual seam.
+    setBattleRng(() => 0);
   });
 
   it("does not crash when the pack empties", async () => {

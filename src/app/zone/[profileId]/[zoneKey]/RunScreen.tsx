@@ -12,7 +12,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import Link from "next/link";
-import { NodeMap } from "@/components/run/NodeMap";
+import { NodeMap, type RouteArt } from "@/components/run/NodeMap";
 import { NODE_META } from "@/content/nodes";
 import type { RunView } from "@/server/repo/runs";
 
@@ -23,10 +23,12 @@ interface TeamMember {
 }
 
 export function RunScreen({
-  profileId, zone, run: initialRun, team,
+  profileId, zone, run: initialRun, team, art,
 }: {
   profileId: string;
   zone: { key: string; name: string; blurb: string };
+  /** The painting the route is walked across, when the zone has one. */
+  art?: RouteArt;
   run: RunView;
   team: TeamMember[];
 }) {
@@ -181,7 +183,7 @@ export function RunScreen({
           </div>
         </div>
       ) : (
-        <NodeMap map={run.map} visited={run.visited} available={run.available}
+        <NodeMap art={art} map={run.map} visited={run.visited} available={run.available}
                  onEnter={enter} busy={busy} />
       )}
 

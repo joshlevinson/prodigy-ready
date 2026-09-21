@@ -13,30 +13,35 @@ import { useEffect, useState } from "react";
 import { elementImpactFrames, elementProjectile, IMPACT_FRAME_COUNT } from "@/content/assets";
 import { ELEMENT_META, type Element } from "@/content/elements";
 
-/** A projectile crossing the screen from caster to target. */
+/**
+ * A projectile crossing the screen from caster to target.
+ *
+ * The effect depends on PRIMITIVE coordinates, not on the point objects.
+ * `from`/`to` are rebuilt on every render by the parent, and the previous version listed
+ * `[to, onArrive]` as dependencies with `onArrive` an inline arrow — so the effect re-ran
+ * every render, re-set state with a fresh object, and re-rendered again. The shot never
+ * settled into its CSS transition and simply did not appear.
+ */
 export function Projectile({
   element,
   from,
   to,
-  onArrive,
 }: {
   element: Element;
   from: { x: number; y: number };
   to: { x: number; y: number };
-  onArrive: () => void;
 }) {
   const [at, setAt] = useState(from);
+  const toX = to.x;
+  const toY = to.y;
 
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setAt(to));
-    const timer = setTimeout(onArrive, 340);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(timer);
-    };
-  }, [to, onArrive]);
+    // One frame at the origin, then hand the rest to the CSS transition.
+    const raf = requestAnimationFrame(() => setAt({ x: toX, y: toY }));
+    return () => cancelAnimationFrame(raf);
+  }, [toX, toY]);
 
-  const travellingLeft = to.x < from.x;
+  const travellingLeft = toX < from.x;
 
   return (
     <Image

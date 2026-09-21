@@ -30,6 +30,16 @@ export interface ZoneDef {
    * correction — that should be a number change here, not a rewrite of the render layer.
    */
   backdrop: { blurPx: number; brightness: number; saturate: number };
+  /**
+   * Where the route art's ground plane lies, as fractions of image height: `far` just
+   * below the horizon, `near` at the closest ground worth standing on. The route is laid
+   * out inside this band so the stops sit ON the painting rather than floating over it,
+   * which is why the numbers are per-zone — every painting puts its horizon somewhere
+   * else, and Thornwood's foreground is too tangled to place anything in.
+   *
+   * Absent means no route art yet; the map falls back to a painted gradient.
+   */
+  route?: { far: number; near: number };
 }
 
 const DEFAULT_BACKDROP = { blurPx: 3, brightness: 0.55, saturate: 0.8 };
@@ -44,6 +54,7 @@ export const ZONES: ZoneDef[] = [
     requiredLevel: 1,
     ordinal: 0,
     backdrop: DEFAULT_BACKDROP,
+    route: { far: 0.58, near: 0.93 },
     encounters: [
       "nematode", "tick", "mosquito", "toad", "newt", "jelly", "leechmob",
       "trilobite", "crab", "locust", "giantisopod",
@@ -58,6 +69,7 @@ export const ZONES: ZoneDef[] = [
     requiredLevel: 3,
     ordinal: 1,
     backdrop: DEFAULT_BACKDROP,
+    route: { far: 0.57, near: 0.88 },
     encounters: [
       "boar", "hyena", "honeybadger", "wolverine", "raven", "tarantula", "hornet",
       "centipede", "scorpion", "batswarm", "ratking", "raptor", "rhino",
@@ -72,6 +84,7 @@ export const ZONES: ZoneDef[] = [
     requiredLevel: 6,
     ordinal: 2,
     backdrop: DEFAULT_BACKDROP,
+    route: { far: 0.79, near: 0.97 },
     encounters: [
       "horseshoecrab", "nautilus", "lobster", "glyptodon", "arthropleura",
       "eurypterid", "anomalocaris", "vulturemob", "dimetrodon", "groundsloth",
@@ -86,6 +99,7 @@ export const ZONES: ZoneDef[] = [
     requiredLevel: 10,
     ordinal: 3,
     backdrop: { blurPx: 4, brightness: 0.5, saturate: 0.75 },
+    route: { far: 0.80, near: 0.96 },
     encounters: [
       "mammoth", "walrus", "elephantseal", "slothbeast", "python", "titanoboa",
       "crocodile", "terrorbird", "pterosaur", "allosaur", "trex",
@@ -101,6 +115,7 @@ export const ZONES: ZoneDef[] = [
     requiredLevel: 15,
     ordinal: 4,
     backdrop: { blurPx: 4, brightness: 0.45, saturate: 0.7 },
+    route: { far: 0.80, near: 0.97 },
     encounters: [
       "hatchetfish", "viperfish", "gulpereel", "morayeel", "barracuda", "piranha",
       "giantsquid", "orca", "greatwhite", "dunkleosteus", "mosasaur", "megalodon",

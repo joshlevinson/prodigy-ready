@@ -120,7 +120,18 @@ export function Battle({
   // sends the answer back in.
 
   useEffect(() => {
-    const token = `${String(snapshot.value)}:${ctx.question?.itemId ?? ""}:${ctx.chosenIndex ?? ""}`;
+    // Fire once per *entry* into a state that needs I/O, and re-arm the moment the machine
+    // leaves one. This used to key on (state, item, choice), which cannot tell a retry from
+    // the attempt it already sent: a first miss hands back the same question, and re-picking
+    // the same option produced an identical key, so the request was dropped and the battle
+    // hung in `grading` forever — taking the whole run with it.
+    const token = String(snapshot.value);
+    const needsIo =
+      snapshot.matches("loading") || snapshot.matches("grading") || snapshot.matches("persisting");
+    if (!needsIo) {
+      inFlightRef.current = null;
+      return;
+    }
     if (inFlightRef.current === token) return;
 
     if (snapshot.matches("loading")) {
@@ -347,7 +358,7 @@ export function Battle({
         <div className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-end gap-1"
              style={{ left: `${PLAYER_ANCHOR.x}%`, top: `${PLAYER_ANCHOR.y}%` }}>
           <PlayerFigure pose={snapshot.matches("animating") ? "cast" : "idle"} size={140} />
-          <div className={`relative ${frame?.flinch?.side === "player" ? "hit-flinch" : quiet ? "" : "idle-bob-slow"}`}>
+          <div className={`relative ${playerSpriteClass(frame, you.id, quiet)}`}>
             <Sprite speciesKey={you.speciesKey} spriteKey={you.spriteKey}
                     facing="right" size={185} eager alt={you.name} />
             <ContactShadow width={132} />
@@ -356,10 +367,10 @@ export function Battle({
 
         {frame?.projectile && (
           <Projectile
-            element={frame.projectile}
-            from={{ x: window.innerWidth * (PLAYER_ANCHOR.x / 100) + 70, y: window.innerHeight * 0.26 }}
-            to={screenPoint(anchorFor(battle.enemies, aim?.id ?? null))}
-            onArrive={() => {}}
+            key={`${frame.projectile.fromId}->${frame.projectile.toId}`}
+            element={frame.projectile.element}
+            from={screenPoint(anchorFor(battle.enemies, frame.projectile.fromId))}
+            to={screenPoint(anchorFor(battle.enemies, frame.projectile.toId))}
           />
         )}
 
@@ -466,10 +477,11 @@ export function Battle({
                       {result.correct ? "Correct." : "The answer was:"}{" "}
                       <span className="text-[var(--text)]">{question.options[result.correctIndex]}</span>
                     </p>
-                    <p className="reading mt-2 text-[0.95rem]">{result.rationales[result.correctIndex]}</p>
+                    <p className="reading mt-2 text-[0.95rem]">{result.rationales?.[result.correctIndex] ?? ctx.teach}</p>
                     {!result.correct && chosenIndex !== null && chosenIndex !== result.correctIndex && (
                       <p className="reading mt-2 text-[0.95rem] text-[var(--text-dim)]">
-                        You picked &ldquo;{question.options[chosenIndex]}&rdquo; — {result.rationales[chosenIndex]}
+                        You picked &ldquo;{question.options[chosenIndex]}&rdquo;.{" "}
+                        {result.rationales?.[chosenIndex] ?? ""}
                       </p>
                     )}
                   </div>
@@ -530,6 +542,15 @@ function currentSpell(spellKey: string | null, spellbook: Spell[]): Spell | null
   return spellKey ? (spellbook.find((s) => s.key === spellKey) ?? null) : null;
 }
 
+/** Our creature stands on the left, so it lunges rightward at the pack. */
+function playerSpriteClass(frame: TurnFrame | null, creatureId: string, quiet: boolean): string {
+  if (frame?.lunge?.combatantId === creatureId) {
+    return frame.lunge.phase === "windup" ? "windup-right" : "lunge-right";
+  }
+  if (frame?.flinch?.combatantId === creatureId) return "hit-flinch";
+  return quiet ? "" : "idle-bob-slow";
+}
+
 function enemyClass(frame: TurnFrame | null, quiet: boolean): string {
   if (frame?.catchStage === "drawing") return "drawn-in";
   if (frame?.catchStage === "escaped") return "snap-back";
@@ -566,7 +587,9 @@ function BattleOver({
         <>
           <p className="text-2xl font-black text-[var(--bad)]">You were driven back.</p>
           <p className="mt-1 text-sm text-[var(--text-dim)]">
-            Everything you learned this fight is kept.
+            {runNodeId
+              ? "The route ends here — but everything you earned along it is yours."
+              : "Everything you learned this fight is kept."}
           </p>
         </>
       )}
@@ -597,7 +620,7 @@ function BattleOver({
 
       <div className="mt-5 flex justify-center gap-3">
         <a href={back} className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-semibold text-black">
-          {runNodeId ? "Back to the route" : "Next fight"}
+          {!runNodeId ? "Next fight" : outcome === "lost" ? "Set out again" : "Back to the route"}
         </a>
         <Link href={`/map/${profileId}`}
               className="rounded-lg border border-[var(--border)] px-5 py-2.5 hover:bg-[var(--bg-raised)]">

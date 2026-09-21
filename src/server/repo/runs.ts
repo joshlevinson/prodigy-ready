@@ -73,6 +73,48 @@ export async function activeRun(profileId: string): Promise<RunView | null> {
   return row ? toView(row) : null;
 }
 
+/**
+ * What the player finds when they walk into a zone.
+ *
+ * This deliberately *reads only*. The screen used to resume-or-start in one expression,
+ * which meant every arrival without an active run in this zone quietly created one. Lose
+ * a fight and walk back and you got a brand-new empty map with no word that the last run
+ * had ended — which reads exactly like "I battled a creature but it wouldn't let me
+ * advance". Starting a run is now something the player does on purpose.
+ */
+export type ZoneArrival =
+  | { kind: "active"; run: RunView }
+  | { kind: "ended"; status: "won" | "lost" | "left"; cleared: number; total: number }
+  | { kind: "elsewhere"; zoneKey: string; cleared: number; total: number }
+  | { kind: "none" };
+
+export async function arriveAtZone(profileId: string, zoneKey: string): Promise<ZoneArrival> {
+  const open = await activeRun(profileId);
+  if (open) {
+    if (open.zoneKey === zoneKey) return { kind: "active", run: open };
+    return {
+      kind: "elsewhere",
+      zoneKey: open.zoneKey,
+      cleared: open.visited.length,
+      total: open.map.nodes.length,
+    };
+  }
+
+  const last = await prisma.run.findFirst({
+    where: { profileId, zoneKey },
+    orderBy: { startedAt: "desc" },
+  });
+  if (!last) return { kind: "none" };
+
+  const view = toView(last);
+  return {
+    kind: "ended",
+    status: view.status as "won" | "lost" | "left",
+    cleared: view.visited.length,
+    total: view.map.nodes.length,
+  };
+}
+
 /** Start a run, abandoning any other that was still open. */
 export async function startRun(profileId: string, zoneKey: string): Promise<RunView> {
   await prisma.run.updateMany({

@@ -53,6 +53,8 @@ export function EnemyRow({
 
         const caught = frame?.catchTargetId === enemy.id ? frame.catchStage : null;
         const struck = frame?.flinch?.combatantId === enemy.id;
+        // Enemies stand on the right, so they lunge leftward at the player.
+        const lunge = frame?.lunge?.combatantId === enemy.id ? frame.lunge.phase : null;
 
         return (
           <div key={enemy.id} className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
@@ -95,7 +97,7 @@ export function EnemyRow({
               </div>
 
               <div
-                className={`relative ${spriteClass(caught, struck, quiet, down)}`}
+                className={`relative ${spriteClass(caught, struck, quiet, down, lunge)}`}
                 style={down ? { filter: "grayscale(1) brightness(0.4)" } : undefined}
               >
                 <Sprite speciesKey={enemy.speciesKey} spriteKey={enemy.spriteKey}
@@ -119,11 +121,17 @@ export function EnemyRow({
 }
 
 function spriteClass(
-  catchStage: string | null, struck: boolean, quiet: boolean, down: boolean,
+  catchStage: string | null,
+  struck: boolean,
+  quiet: boolean,
+  down: boolean,
+  lunge: "windup" | "strike" | null,
 ): string {
   if (catchStage === "drawing") return "drawn-in";
   if (catchStage === "escaped") return "snap-back";
   if (catchStage) return "opacity-0";
+  if (lunge === "windup") return "windup-left";
+  if (lunge === "strike") return "lunge-left";
   if (struck) return "hit-flinch";
   if (down) return "";
   return quiet ? "" : "idle-bob";
