@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { turnTimeline, timelineDuration, type TurnFrame } from "../turnTimeline";
-import { newBattle, chooseSpell, resolveAnswer, type Combatant, type BattleState } from "../battle";
+import {
+  newBattle, chooseSpell, resolveAnswer, target, type Combatant, type BattleState,
+} from "../battle";
 import { spellFor, spellbookFor } from "@/content/spells";
 import type { Element } from "@/content/elements";
 
@@ -39,7 +41,7 @@ function playTurn(
   };
 }
 
-const enemyHp = (f: TurnFrame) => f.state.enemy.hp;
+const enemyHp = (f: TurnFrame) => f.state.enemies[0]?.hp ?? 0;
 const playerHp = (f: TurnFrame) => f.state.team[f.state.activeIndex].hp;
 
 describe("a turn is legible", () => {
@@ -178,7 +180,7 @@ describe("timeline integrity", () => {
   it("ends on the health the engine actually produced", () => {
     const { turn, frames } = playTurn(newBattle([mob()], foe("frost")), "ember-bolt");
     const last = frames.at(-1)!;
-    expect(last.state.enemy.hp).toBe(turn.state.enemy.hp);
+    expect(last.state.enemies[0].hp).toBe(turn.state.enemies[0].hp);
     expect(playerHp(last)).toBe(turn.state.team[turn.state.activeIndex].hp);
   });
 

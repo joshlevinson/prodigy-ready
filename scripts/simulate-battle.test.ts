@@ -57,16 +57,17 @@ describe("battle balance", () => {
     expect(r.winRate).toBeGreaterThan(0.7);
   });
 
-  it("pays off banking Focus for a strong heavy hit", () => {
+  it("pays off banking Focus for a strong heavy hit against a single target", () => {
     // If saving up isn't better than spending every turn, the Focus economy is decoration.
-    const naive = runBatch({
+    // Pinned to a solo enemy on purpose: against a pack, spreading steady damage is
+    // legitimately competitive with one big hit, which is a strategic tradeoff rather
+    // than a broken economy.
+    const opts = {
       teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: rareFoes, level: 10,
-      accuracy: 0.77, policy: "naive", seed: 13,
-    });
-    const banker = runBatch({
-      teamKeys: ["cinderpup", "frostkit", "mireling"], enemyKeys: rareFoes, level: 10,
-      accuracy: 0.77, policy: "banker", seed: 13,
-    });
+      accuracy: 0.77, seed: 13, packSize: 1 as const,
+    };
+    const naive = runBatch({ ...opts, policy: "naive" });
+    const banker = runBatch({ ...opts, policy: "banker" });
     expect(banker.medianQuestions).toBeLessThanOrEqual(naive.medianQuestions);
   });
 

@@ -29,6 +29,7 @@ model Profile {
   itemStates  ItemState[]
   creatures   CaughtCreature[]
   bounties    Bounty[]
+  runs        Run[]
   battles     Battle[]
 }
 
@@ -198,6 +199,35 @@ model CaughtCreature {
 
 /// A zone is one reading strand plus one elemental bias. Choosing where to explore IS
 /// choosing what to practise; the adaptive engine then steers difficulty within it.
+/// One trip into a zone: a branching route of ~10 nodes ending in a boss.
+///
+/// The map itself is NOT stored — it is regenerated from (zoneKey, seed), which is both
+/// smaller and guarantees the stored progress always matches a map we can rebuild.
+/// `visited` and `teamHp` are strings rather than Json columns, per the portability
+/// contract in this file's header; they are Zod-parsed at the repo boundary.
+model Run {
+  id            String    @id @default(cuid())
+  profileId     String
+  zoneKey       String
+  seed          Int
+  /// Comma-separated node ids already cleared.
+  visited       String    @default("")
+  /// The node being played, or null when choosing the next one.
+  currentNodeId String?
+  /// JSON object mapping creature id -> remaining hp. Damage carries between nodes.
+  teamHp        String    @default("{}")
+  /// active | won | lost | left
+  status        String    @default("active")
+  /// A cache lure raises the catch chance of the next battle in this run.
+  lure          Boolean   @default(false)
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, status])
+}
+
 /// A daily bounty. Three are rolled per profile per day; `dayKey` is an ISO date so the
 /// set is stable across reloads without needing a scheduler.
 model Bounty {

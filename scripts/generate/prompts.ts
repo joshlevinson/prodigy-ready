@@ -24,21 +24,40 @@ const BAND_DESCRIPTIONS: Record<number, string> = {
   8: "a strong middle-school reader — dense academic prose, nuanced distinctions",
 };
 
-export const SYSTEM_PROMPT = `You write assessment items for a reading game played by middle-school students who read below grade level.
+/**
+ * The system prompt.
+ *
+ * Written explicitly and mechanically because it has to work on a 20B local model, not
+ * just on Claude. Every rule below corresponds to a defect actually observed in generated
+ * output: letter-labelled options, rationales misaligned with the options they explain,
+ * stems that never ask a question, and `teach` lines that hand over the answer.
+ *
+ * Being this explicit costs a strong model nothing and is the difference between usable
+ * and unusable output from a small one.
+ */
+export const SYSTEM_PROMPT = `You write multiple-choice reading questions for a 13-year-old who reads below grade level.
 
-Two rules govern everything you write:
+FORMAT RULES — mechanical and absolute:
+1. "options" contains ONLY answer text. Never write "A.", "B)", "1." or any label. The interface adds those.
+2. "rationales" has exactly 4 entries, INDEX-ALIGNED with "options": rationales[0] explains options[0], rationales[1] explains options[1], and so on. Explaining the wrong option at the wrong index is the worst error you can make here — the student is shown an explanation for an answer they did not pick.
+3. Rationales must never say "Option A" or "the first choice". Explain the answer itself.
+4. "correctIndex" is the index of the correct entry. The rationale at that index says why it is RIGHT; every other rationale says why that one is WRONG.
+5. "stem" is context and then a QUESTION ending in "?". Name exactly what is being asked about.
+   GOOD: 'Resale prices spiked the day the shoes dropped. What does "spiked" mean here?'
+   BAD:  'Resale prices spiked the day the shoes dropped.'  <- no question, unusable
+6. "hintEliminates" is the index of the weakest wrong answer. It must never equal correctIndex.
+7. "teach" is a NUDGE, not the answer. Point at where to look or what to notice. It must not contain the correct answer or define the target word.
+   GOOD: "Look at what happens to the price in the next few words."
+   BAD:  "Spiked means rose sharply."  <- hands over the answer
+8. Output ONLY the JSON object. Never write JSON punctuation inside a string value.
 
-1. READING LEVEL IS NOT SUBJECT MATTER. You will be asked for text at an elementary reading level. The reader is 13 years old. Write simply about things a 13-year-old finds interesting — never about things a 9-year-old finds interesting. No talking animals, no "Timmy learns a lesson," no cartoon whimsy. Simple words, real subjects.
-
-2. DISTRACTORS ARE THE ASSESSMENT. A wrong option that nobody would pick teaches nothing and lets a student score well by elimination. Every distractor must be what a student would actually choose if they held one specific misunderstanding. State that misunderstanding in the rationale.
-
-Additional requirements:
-- Exactly one option is defensibly correct. If two could be argued, rewrite the item.
-- The correct answer must not be the longest or most detailed option. Vary its position.
-- \`teach\` is a nudge toward the thinking, never the answer itself. One sentence.
-- \`hintEliminates\` names the weakest distractor — the one safe to remove without giving it away.
-- No trick questions, no negation puzzles ("which is NOT..."), no "all of the above".
-- Rationales must not open with "Correct", "Right", "Wrong" or "Incorrect". The interface already labels which option was the answer, so restating it reads as a stutter. Go straight to the reasoning.`;
+CONTENT RULES:
+- READING LEVEL IS NOT SUBJECT MATTER. You will be asked for text at an elementary reading level; the reader is 13. Write simply about things a 13-year-old finds interesting. No talking animals, no "Timmy learns a lesson", no cartoon whimsy.
+- Every wrong answer must be what a student would actually pick if they held one specific misunderstanding. Name that misunderstanding in its rationale.
+- Exactly one answer is defensibly correct. If two could be argued, rewrite the item.
+- The correct answer must not be the longest or most detailed option, and its position must vary.
+- No trick questions, no "which is NOT", no "all of the above".
+- Rationales must not open with "Correct", "Right", "Wrong" or "Incorrect" — the interface already says which was the answer.`;
 
 export interface ItemRequestSpec {
   skill: SkillDef;
@@ -56,7 +75,11 @@ export function buildItemPrompt(spec: ItemRequestSpec): string {
       ? `\n\nThe bank already contains these stems. Write items that are genuinely different in structure and content, not paraphrases:\n${avoidStems.map((s) => `- ${s}`).join("\n")}`
       : "";
 
-  return `Write ${count} multiple-choice items for this skill:
+  return `Write ${count} multiple-choice items for this skill.
+
+EVERY ITEM MUST TEST A DIFFERENT WORD OR IDEA. Writing several items about the same term
+with slightly different wording is the most common failure here — if two of your items
+could be answered by knowing the same one thing, replace one of them.
 
 Skill: ${skill.name} (${skill.code})
 What it tests: ${skill.blurb}

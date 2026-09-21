@@ -8,16 +8,18 @@ export async function POST(req: Request) {
   const profileId = String(body?.profileId ?? "");
   const outcome = String(body?.outcome ?? "");
   const zoneKey = String(body?.zoneKey ?? "foundations");
-  const enemy = body?.enemy as Combatant | undefined;
+  const enemies = (body?.enemies ?? []) as Combatant[];
+  const caughtSpeciesKeys = (body?.caughtSpeciesKeys ?? []) as string[];
 
-  if (!profileId || !enemy || !["won", "lost", "caught"].includes(outcome)) {
+  if (!profileId || enemies.length === 0 || !["won", "lost", "caught"].includes(outcome)) {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
 
   const result = await applyBattleOutcome({
     profileId,
     outcome: outcome as "won" | "lost" | "caught",
-    enemy,
+    enemies,
+    caughtSpeciesKeys,
     teamHp: (body?.teamHp ?? {}) as Record<string, number>,
     zoneKey,
     bestStreak: Number(body?.bestStreak ?? 0),

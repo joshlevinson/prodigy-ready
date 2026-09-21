@@ -14,8 +14,10 @@
  */
 
 import {
-  newBattle, chooseSpell, resolveAnswer, availableSpells, canSnare, active,
-  ENEMY_HP_SCALE, ENEMY_ATTACK_SCALE, type BattleState, type Combatant,
+  newBattle, chooseSpell, resolveAnswer, availableSpells, canSnare, setTarget,
+  livingEnemies, requireTarget, ENEMY_HP_SCALE, ENEMY_ATTACK_SCALE, PACK_HP_SCALE,
+  PACK_ATTACK_SCALE, rollPackSize,
+  type BattleState, type Combatant,
 } from "../src/server/engine/battle";
 import { spellbookFor, type Spell } from "../src/content/spells";
 import { effectiveness, type Element } from "../src/content/elements";
@@ -27,7 +29,7 @@ export type Policy = "naive" | "banker";
 /** Naive spends everything immediately; banker saves for an elementally-strong heavy hit. */
 function pickSpell(state: BattleState, book: Spell[], policy: Policy): Spell {
   const options = availableSpells(state, book).filter((s) => s.kind !== "snare");
-  const enemyEl = state.enemy.element;
+  const enemyEl = requireTarget(state).element;
 
   const score = (s: Spell) => {
     const mult = s.element ? effectiveness(s.element, enemyEl) : 1;
@@ -63,14 +65,15 @@ function makeTeam(keys: string[], level: number): Combatant[] {
   });
 }
 
-function makeEnemy(key: string, level: number): Combatant {
+function makeEnemy(key: string, level: number, packSize: 1 | 2 | 3 = 1, slot = 0): Combatant {
   const sp = speciesFor(key);
   const stats = statsAtLevel(sp, level);
-  const maxHp = Math.round(stats.maxHp * ENEMY_HP_SCALE);
+  const maxHp = Math.max(1, Math.round(stats.maxHp * ENEMY_HP_SCALE * PACK_HP_SCALE[packSize]));
   return {
-    id: "e", speciesKey: key, name: sp.stages[0].name, element: sp.element,
+    id: `e${slot}`, speciesKey: key, name: sp.stages[0].name, element: sp.element,
     spriteKey: sp.stages[0].spriteKey, level, hp: maxHp, maxHp,
-    attack: Math.max(1, Math.round(stats.attack * ENEMY_ATTACK_SCALE)), rarity: sp.rarity,
+    attack: stats.attack * ENEMY_ATTACK_SCALE * PACK_ATTACK_SCALE[packSize],
+    rarity: sp.rarity,
   };
 }
 
@@ -79,6 +82,7 @@ export interface FightResult {
   won: boolean;
   /** Turns where the only affordable attack was a free Strike. */
   strandedTurns: number;
+  packSize: number;
 }
 
 export function simulateFight(opts: {
@@ -88,18 +92,32 @@ export function simulateFight(opts: {
   accuracy: number;
   policy: Policy;
   rng: () => number;
+  /** Fixed pack size, or rolled from the real distribution when omitted. */
+  packSize?: 1 | 2 | 3;
 }): FightResult {
   const { teamKeys, enemyKey, level, accuracy, policy, rng } = opts;
 
   const team = makeTeam(teamKeys, level);
   const book = spellbookFor(team.map((c) => c.element as Element));
-  let state = newBattle(team, makeEnemy(enemyKey, level));
+  const packSize = opts.packSize ?? rollPackSize(level, rng);
+  const pack = Array.from({ length: packSize }, (_, slot) =>
+    makeEnemy(enemyKey, level, packSize, slot),
+  );
+  let state = newBattle(team, pack);
 
   let questions = 0;
   let strandedTurns = 0;
   const HARD_CAP = 60;
 
   while (!state.outcome && questions < HARD_CAP) {
+    // Focus fire the weakest living target — what a competent player does, and it keeps
+    // the sim from spreading damage and inflating fight length.
+    const weakest = state.enemies
+      .map((e, i) => ({ e, i }))
+      .filter(({ e }) => e.hp > 0)
+      .sort((a, b) => a.e.hp - b.e.hp)[0];
+    if (weakest) state = setTarget(state, weakest.i);
+
     const spell = pickSpell(state, book, policy);
     const attacks = availableSpells(state, book).filter(
       (s) => s.kind !== "guard" && s.kind !== "snare",
@@ -123,7 +141,7 @@ export function simulateFight(opts: {
     state = r.state;
   }
 
-  return { questions, won: state.outcome === "won", strandedTurns };
+  return { questions, won: state.outcome === "won", strandedTurns, packSize };
 }
 
 export function runBatch(opts: {
@@ -145,7 +163,15 @@ export function runBatch(opts: {
   }
 
   const questions = results.map((r) => r.questions).sort((a, b) => a - b);
+  const byPack = (n: number) => results.filter((r) => r.packSize === n);
+  const winRateFor = (n: number) => {
+    const g = byPack(n);
+    return g.length ? g.filter((r) => r.won).length / g.length : null;
+  };
+
   return {
+    soloWinRate: winRateFor(1),
+    trioWinRate: winRateFor(3),
     medianQuestions: questions[Math.floor(questions.length / 2)],
     p10Questions: questions[Math.floor(questions.length * 0.1)],
     p90Questions: questions[Math.floor(questions.length * 0.9)],

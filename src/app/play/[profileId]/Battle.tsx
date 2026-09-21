@@ -16,7 +16,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMachine } from "@xstate/react";
 import Image from "next/image";
 import Link from "next/link";
-import { newBattle, canSnare, active, catchChance, type Combatant } from "@/server/engine/battle";
+import {
+  newBattle, canSnare, active, catchChance, target, type Combatant,
+} from "@/server/engine/battle";
 import { battleMachine } from "@/server/engine/flow/battleMachine";
 import type { GradedAnswer } from "@/server/engine/flow/types";
 import type { TurnFrame } from "@/server/engine/turnTimeline";
@@ -24,6 +26,7 @@ import { spellbookFor, type Spell } from "@/content/spells";
 import type { Element } from "@/content/elements";
 import { zoneBackground, type ZoneKey } from "@/content/assets";
 import { Sprite, ContactShadow } from "@/components/Sprite";
+import { EnemyRow } from "@/components/battle/EnemyRow";
 import {
   CastFlare, DamageLayer, ImpactBurst, Projectile, type FloatingDamage,
 } from "@/components/battle/Effects";
@@ -45,15 +48,18 @@ const ENEMY_ANCHOR = { x: 76, y: 32 };
 const PLAYER_ANCHOR = { x: 24, y: 62 };
 
 export function Battle({
-  profileId, zone, team: initialTeam, enemy: initialEnemy,
+  profileId, zone, team: initialTeam, enemies: initialEnemies, runNodeId = null, lure = false,
 }: {
   profileId: string;
   zone: ZoneView;
   team: Combatant[];
-  enemy: Combatant;
+  enemies: Combatant[];
+  /** Set when this fight is a node on a run, so health and progress carry. */
+  runNodeId?: string | null;
+  lure?: boolean;
 }) {
   const [snapshot, send] = useMachine(battleMachine, {
-    input: { battle: newBattle(initialTeam, initialEnemy), speedScale: scale(1000) / 1000 },
+    input: { battle: newBattle(initialTeam, initialEnemies), speedScale: scale(1000) / 1000 },
   });
 
   const [floats, setFloats] = useState<FloatingDamage[]>([]);
@@ -76,8 +82,13 @@ export function Battle({
   }, []);
 
   const pushFloat = useCallback(
-    (amount: number, side: "enemy" | "player", effectiveness: FloatingDamage["effectiveness"]) => {
-      const anchor = side === "enemy" ? ENEMY_ANCHOR : PLAYER_ANCHOR;
+    (
+      amount: number,
+      side: "enemy" | "player",
+      effectiveness: FloatingDamage["effectiveness"],
+      anchorOverride?: { x: number; y: number },
+    ) => {
+      const anchor = anchorOverride ?? (side === "enemy" ? ENEMY_ANCHOR : PLAYER_ANCHOR);
       const id = ++floatIdRef.current;
       setFloats((cur) => [
         ...cur,
@@ -153,12 +164,28 @@ export function Battle({
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            profileId, outcome: ctx.outcome, enemy: ctx.battle.enemy, zoneKey: zone.key,
+            profileId, outcome: ctx.outcome, enemies: ctx.packFaced,
+            caughtSpeciesKeys: ctx.battle.caughtSpeciesKeys, zoneKey: zone.key,
             teamHp: Object.fromEntries(ctx.battle.team.map((c) => [c.id, c.hp])),
             bestStreak: ctx.bestStreak,
           }),
         });
         const { result } = await res.json();
+
+        // Carry damage back into the run, and mark the node cleared. A loss ends the
+        // run — but everything earned on the way there has already been written.
+        if (runNodeId) {
+          const teamHp = Object.fromEntries(ctx.battle.team.map((c) => [c.id, c.hp]));
+          await fetch("/api/run", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(
+              ctx.outcome === "lost"
+                ? { profileId, action: "leave" }
+                : { profileId, action: "complete", teamHp },
+            ),
+          });
+        }
 
         if (ctx.outcome === "lost") sfx.defeat();
         else sfx.victory();
@@ -168,7 +195,7 @@ export function Battle({
         send({ type: "OUTCOME_PERSISTED", rewards: result });
       })();
     }
-  }, [snapshot, ctx, profileId, zone.key, send]);
+  }, [snapshot, ctx, profileId, zone.key, send, runNodeId]);
 
   // Frames drive sound and damage numbers as they come up.
   const frame = snapshot.matches("animating") ? ctx.frames[ctx.cursor] : null;
@@ -178,7 +205,12 @@ export function Battle({
   useEffect(() => {
     if (!frame || frameKey === lastFrameRef.current) return;
     lastFrameRef.current = frameKey;
-    for (const spawn of frame.spawns) pushFloat(spawn.amount, spawn.side, spawn.effectiveness);
+    for (const spawn of frame.spawns) {
+      pushFloat(
+        spawn.amount, spawn.side, spawn.effectiveness,
+        anchorFor(ctx.battle.enemies, spawn.combatantId),
+      );
+    }
     playSound(frame.sound, currentSpell(ctx.spellKey, spellbook)?.element ?? null);
   }, [frame, frameKey, pushFloat, playSound, ctx.spellKey, spellbook]);
 
@@ -220,6 +252,15 @@ export function Battle({
   const eliminated = snapshot.matches("asking") ? ctx.eliminated : null;
   const revealed = snapshot.matches("reviewing");
   const spellInFlight = currentSpell(ctx.spellKey, spellbook);
+  /**
+   * What we are aiming at — or nothing, once the last creature has been caught and
+   * removed from the pack. Every use below has to survive that, because the outcome
+   * screen renders over an empty field.
+   */
+  const aim = target(battle);
+  // The pack is emptied as creatures are caught, so remember a name for the end screen.
+  const lastFoeName =
+    battle.enemies[0]?.name ?? ctx.packFaced[0]?.name ?? "The pack";
 
   return (
     <main className={`relative min-h-screen overflow-hidden ${frame?.shake ?? ""}`}>
@@ -247,22 +288,16 @@ export function Battle({
         <div className="absolute left-4 top-4 z-20 flex flex-col gap-2">
           <Nameplate
             name={you.name} level={you.level} element={you.element}
-            hp={you.hp} maxHp={you.maxHp} versus={battle.enemy.element}
+            hp={you.hp} maxHp={you.maxHp} versus={aim?.element}
           />
           <FocusMeter focus={battle.focus} />
         </div>
 
-        <div className="absolute right-4 top-4 z-20">
-          <Nameplate
-            name={battle.enemy.name} level={battle.enemy.level} element={battle.enemy.element}
-            hp={battle.enemy.hp} maxHp={battle.enemy.maxHp} alignRight
-          />
-          {canSnare(battle) && snapshot.matches("choosing") && (
-            <p className="mt-1 text-right text-[11px] font-semibold text-[var(--accent)]">
-              weakened — {Math.round(catchChance(battle.enemy, battle.streak) * 100)}% catch
-            </p>
-          )}
-        </div>
+        {aim && canSnare(battle) && snapshot.matches("choosing") && (
+          <p className="absolute right-4 top-1 z-20 text-right text-[11px] font-semibold text-[var(--accent)]">
+            {aim?.name} weakened — {aim ? Math.round(catchChance(aim, battle.streak) * 100) : 0}% catch
+          </p>
+        )}
 
         <div className="absolute bottom-2 right-3 z-30 flex items-center gap-1">
           <button
@@ -296,19 +331,23 @@ export function Battle({
           </div>
         )}
 
-        <div className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
-             style={{ left: `${ENEMY_ANCHOR.x}%`, top: `${ENEMY_ANCHOR.y}%` }}>
-          <div className={`relative ${enemyClass(frame, quiet)}`}>
-            <Sprite speciesKey={battle.enemy.speciesKey} spriteKey={battle.enemy.spriteKey}
-                    facing="left" size={210} eager alt={battle.enemy.name} />
-            <ContactShadow width={150} />
-          </div>
-        </div>
+        <EnemyRow
+          enemies={battle.enemies}
+          targetIndex={battle.targetIndex}
+          playerElement={you.element}
+          frame={frame}
+          quiet={quiet}
+          selectable={snapshot.matches("choosing")}
+          onTarget={(index) => {
+            sfx.select();
+            send({ type: "SET_TARGET", index });
+          }}
+        />
 
         <div className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-end gap-1"
              style={{ left: `${PLAYER_ANCHOR.x}%`, top: `${PLAYER_ANCHOR.y}%` }}>
           <PlayerFigure pose={snapshot.matches("animating") ? "cast" : "idle"} size={140} />
-          <div className={`relative ${frame?.flinch === "player" ? "hit-flinch" : quiet ? "" : "idle-bob-slow"}`}>
+          <div className={`relative ${frame?.flinch?.side === "player" ? "hit-flinch" : quiet ? "" : "idle-bob-slow"}`}>
             <Sprite speciesKey={you.speciesKey} spriteKey={you.spriteKey}
                     facing="right" size={185} eager alt={you.name} />
             <ContactShadow width={132} />
@@ -319,7 +358,7 @@ export function Battle({
           <Projectile
             element={frame.projectile}
             from={{ x: window.innerWidth * (PLAYER_ANCHOR.x / 100) + 70, y: window.innerHeight * 0.26 }}
-            to={{ x: window.innerWidth * (ENEMY_ANCHOR.x / 100), y: window.innerHeight * 0.16 }}
+            to={screenPoint(anchorFor(battle.enemies, aim?.id ?? null))}
             onArrive={() => {}}
           />
         )}
@@ -327,10 +366,7 @@ export function Battle({
         {frame?.impact && (
           <ImpactBurst
             element={frame.impact.element}
-            at={{
-              x: window.innerWidth * ((frame.impact.side === "enemy" ? ENEMY_ANCHOR.x : PLAYER_ANCHOR.x) / 100),
-              y: window.innerHeight * 0.16,
-            }}
+            at={screenPoint(anchorFor(battle.enemies, frame.impact.combatantId))}
           />
         )}
 
@@ -339,8 +375,10 @@ export function Battle({
         {frame?.catchStage && (
           <CatchSequence
             stage={frame.catchStage}
-            targetName={battle.enemy.name}
-            at={{ x: window.innerWidth * (ENEMY_ANCHOR.x / 100), y: window.innerHeight * 0.14 }}
+            targetName={battle.enemies.find((e) => e.id === frame.catchTargetId)?.name ??
+              ctx.packFaced.find((e) => e.id === frame.catchTargetId)?.name ??
+              "It"}
+            at={screenPoint(anchorFor(battle.enemies, frame.catchTargetId))}
           />
         )}
       </section>
@@ -353,9 +391,9 @@ export function Battle({
             <SpellPicker
               spellbook={spellbook}
               focus={battle.focus}
-              enemyElement={battle.enemy.element}
+              enemyElement={aim?.element ?? you.element}
               canSnare={canSnare(battle)}
-              catchChance={catchChance(battle.enemy, battle.streak)}
+              catchChance={aim ? catchChance(aim, battle.streak) : 0}
               onPick={(spell: Spell) => {
                 sfx.select();
                 send({ type: "CHOOSE_SPELL", spellKey: spell.key });
@@ -452,16 +490,39 @@ export function Battle({
           {snapshot.matches("finished") && (
             <BattleOver
               outcome={ctx.outcome!}
-              enemyName={battle.enemy.name}
+              enemyName={lastFoeName}
               rewards={ctx.rewards}
               profileId={profileId}
               zoneKey={zone.key}
+              runNodeId={runNodeId}
             />
           )}
         </div>
       </section>
     </main>
   );
+}
+
+/**
+ * Where a pack member sits on screen. Damage numbers, impacts and the catch sigil all
+ * have to land on the creature they belong to, not on a fixed "enemy side".
+ * Mirrors the layout in EnemyRow.
+ */
+const PACK_LAYOUT: Record<number, Array<{ x: number; y: number }>> = {
+  1: [{ x: 74, y: 42 }],
+  2: [{ x: 83, y: 36 }, { x: 60, y: 50 }],
+  3: [{ x: 87, y: 32 }, { x: 70, y: 43 }, { x: 52, y: 54 }],
+};
+
+function anchorFor(enemies: Combatant[], combatantId: string | null) {
+  const index = enemies.findIndex((e) => e.id === combatantId);
+  if (index < 0) return PLAYER_ANCHOR;
+  const layout = PACK_LAYOUT[Math.min(3, enemies.length)] ?? PACK_LAYOUT[1];
+  return layout[index] ?? layout[layout.length - 1];
+}
+
+function screenPoint(anchor: { x: number; y: number }) {
+  return { x: window.innerWidth * (anchor.x / 100), y: window.innerHeight * anchor.y * 0.0046 };
 }
 
 /** Which spell is in flight, read off the machine's context. */
@@ -473,23 +534,33 @@ function enemyClass(frame: TurnFrame | null, quiet: boolean): string {
   if (frame?.catchStage === "drawing") return "drawn-in";
   if (frame?.catchStage === "escaped") return "snap-back";
   if (frame?.catchStage) return "opacity-0";
-  if (frame?.flinch === "enemy") return "hit-flinch";
+  if (frame?.flinch?.side === "enemy") return "hit-flinch";
   return quiet ? "" : "idle-bob";
 }
 
 function BattleOver({
-  outcome, enemyName, rewards, profileId, zoneKey,
+  outcome, enemyName, rewards, profileId, zoneKey, runNodeId,
 }: {
   outcome: "won" | "lost" | "caught";
   enemyName: string;
-  rewards: { xp: number; gold: number; levelsGained: number; newLevel: number;
-             evolved: Array<{ creatureId: string; name: string }>; unlockedZone: string | null } | null;
+  rewards: {
+    xp: number; gold: number; levelsGained: number; newLevel: number;
+    evolved: Array<{ creatureId: string; name: string }>;
+    caught: Array<{ id: string; name: string }>;
+    unlockedZone: string | null;
+  } | null;
   profileId: string;
   zoneKey: string;
+  runNodeId: string | null;
 }) {
+  const back = runNodeId ? `/zone/${profileId}/${zoneKey}` : `/map/${profileId}`;
   return (
     <div className="pop-in text-center">
-      {outcome === "caught" && <p className="text-2xl font-black text-[var(--accent)]">{enemyName} caught!</p>}
+      {outcome === "caught" && (
+        <p className="text-2xl font-black text-[var(--accent)]">
+          {rewards?.caught.length === 1 ? `${rewards.caught[0].name} caught!` : "Pack caught!"}
+        </p>
+      )}
       {outcome === "won" && <p className="text-2xl font-black text-[var(--good)]">{enemyName} defeated</p>}
       {outcome === "lost" && (
         <>
@@ -508,6 +579,11 @@ function BattleOver({
           {rewards.levelsGained > 0 && (
             <p className="mt-2 text-lg font-bold text-[var(--accent)]">Level {rewards.newLevel}!</p>
           )}
+          {rewards.caught.length > 0 && outcome !== "caught" && (
+            <p className="mt-2 text-sm font-semibold text-[var(--accent)]">
+              Caught {rewards.caught.map((c) => c.name).join(", ")}
+            </p>
+          )}
           {rewards.evolved.map((e) => (
             <p key={e.creatureId} className="mt-2 text-lg font-bold text-[var(--good)]">
               Evolved into {e.name}!
@@ -520,9 +596,8 @@ function BattleOver({
       )}
 
       <div className="mt-5 flex justify-center gap-3">
-        <a href={`/play/${profileId}?zone=${zoneKey}`}
-           className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-semibold text-black">
-          Next fight
+        <a href={back} className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-semibold text-black">
+          {runNodeId ? "Back to the route" : "Next fight"}
         </a>
         <Link href={`/map/${profileId}`}
               className="rounded-lg border border-[var(--border)] px-5 py-2.5 hover:bg-[var(--bg-raised)]">

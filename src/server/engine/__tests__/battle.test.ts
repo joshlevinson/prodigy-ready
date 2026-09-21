@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   newBattle, chooseSpell, resolveAnswer, availableSpells, streakMultiplier, speedMultiplier,
-  catchChance, canSnare, isOver, active, CATCH_HP_THRESHOLD, STREAK_CAP_MULTIPLIER,
-  AFTER_HINT_WEIGHT, type Combatant, type BattleState,
+  catchChance, canSnare, isOver, active, requireTarget, setTarget, livingEnemies, rollPackSize,
+  packWeightsFor, CATCH_HP_THRESHOLD, STREAK_CAP_MULTIPLIER, AFTER_HINT_WEIGHT,
+  type Combatant, type BattleState,
 } from "../battle";
 import { spellbookFor, FOCUS_START, STRIKE } from "@/content/spells";
 import type { Element } from "@/content/elements";
@@ -66,8 +67,8 @@ describe("a wrong answer is content, not punishment", () => {
     expect(recovered.state.streak).toBe(0);
 
     const clean = play(s, "strike");
-    const cleanDamage = 200 - clean.state.enemy.hp;
-    const hintedDamage = 200 - recovered.state.enemy.hp;
+    const cleanDamage = 200 - requireTarget(clean.state).hp;
+    const hintedDamage = 200 - requireTarget(recovered.state).hp;
     expect(hintedDamage).toBeLessThan(cleanDamage);
   });
 
@@ -94,8 +95,8 @@ describe("elements make the choice matter", () => {
     const vsStorm = newBattle([mob()], foe("storm")); // storm beats ember
     const weak = play(vsStorm, "ember-bolt", { isPassageItem: true });
 
-    const strongDamage = 200 - strong.state.enemy.hp;
-    const weakDamage = 200 - weak.state.enemy.hp;
+    const strongDamage = 200 - requireTarget(strong.state).hp;
+    const weakDamage = 200 - requireTarget(weak.state).hp;
 
     expect(strongDamage).toBe(weakDamage * 4);
     expect(strong.events[0]).toMatchObject({ type: "player-hit", effectiveness: "strong" });
@@ -108,12 +109,12 @@ describe("elements make the choice matter", () => {
     const badChoice = play(vsStorm, "ember-bolt");
     const plain = play(vsStorm, "strike");
 
-    expect(200 - badChoice.state.enemy.hp).toBeLessThan(200 - plain.state.enemy.hp);
+    expect(200 - requireTarget(badChoice.state).hp).toBeLessThan(200 - requireTarget(plain.state).hp);
   });
 
   it("treats untyped strikes as neutral against every element", () => {
     const damages = (["ember", "frost", "ooze", "bone", "storm"] as Element[]).map(
-      (el) => 200 - play(newBattle([mob()], foe(el)), "strike").state.enemy.hp,
+      (el) => 200 - play(newBattle([mob()], foe(el)), "strike").state.enemies[0].hp,
     );
     expect(new Set(damages).size).toBe(1);
   });
@@ -166,22 +167,30 @@ describe("focus economy", () => {
     const s = { ...newBattle([mob()], foe("frost")), focus: 5 };
     const surge = play(s, "ember-surge");
     const bolt = play({ ...s }, "ember-bolt");
-    expect(200 - surge.state.enemy.hp).toBeGreaterThan(200 - bolt.state.enemy.hp);
+    expect(200 - requireTarget(surge.state).hp).toBeGreaterThan(200 - requireTarget(bolt.state).hp);
   });
 });
 
-describe("guard", () => {
-  it("halves the next hit, then wears off", () => {
+describe("brace", () => {
+  it("halves the damage taken on the turn it is cast", () => {
+    // The pack attacks after every action, so the hit Brace blunts is this turn's.
     const s = newBattle([mob()], foe("frost", { attack: 10 }));
-    const guarded = play(s, "guard");
-    expect(guarded.state.guarding).toBe(true);
+    const braced = play(s, "guard");
 
-    // Miss twice so the enemy connects against the guard.
-    const m1 = play(guarded.state, "strike", { correct: false });
-    const m2 = resolveAnswer(m1.state, { correct: false, msElapsed: 1000, isPassageItem: false });
+    expect(braced.events.find((e) => e.type === "enemy-hit")).toMatchObject({
+      damage: 5, blocked: true,
+    });
+    expect(braced.state.guarding, "brace should not carry into the next turn").toBe(false);
+  });
 
-    expect(m2.events.find((e) => e.type === "enemy-hit")).toMatchObject({ damage: 5, blocked: true });
-    expect(m2.state.guarding).toBe(false);
+  it("halves only one attack, so it cannot blunt a whole pack", () => {
+    const pack = [foe("frost", { attack: 10 }), foe("frost", { attack: 10, id: "e2" })];
+    const braced = play(newBattle([mob()], pack), "guard");
+    const hits = braced.events.filter((e) => e.type === "enemy-hit");
+
+    expect(hits).toHaveLength(2);
+    expect(hits[0]).toMatchObject({ blocked: true, damage: 5 });
+    expect(hits[1]).toMatchObject({ blocked: false, damage: 10 });
   });
 });
 
@@ -224,7 +233,7 @@ describe("catching", () => {
     const s = { ...newBattle([mob()], foe("frost", { hp: 20, maxHp: 200 })), focus: 3 };
     const r = play(s, "snare", { rng: () => 0 });
 
-    expect(r.state.caught).toBe(true);
+    expect(r.state.caughtSpeciesKeys.length).toBe(1);
     expect(r.state.outcome).toBe("caught");
     expect(isOver(r.state)).toBe(true);
   });
@@ -233,7 +242,7 @@ describe("catching", () => {
     const s = { ...newBattle([mob()], foe("frost", { hp: 20, maxHp: 200 })), focus: 3 };
     const r = play(s, "snare", { rng: () => 0.999 });
 
-    expect(r.state.caught).toBe(false);
+    expect(r.state.caughtSpeciesKeys.length).toBe(0);
     expect(r.events.some((e) => e.type === "enemy-hit")).toBe(true);
   });
 

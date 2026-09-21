@@ -26,7 +26,8 @@ export interface Rewards {
   levelsGained: number;
   newLevel: number;
   evolved: Array<{ creatureId: string; name: string; stage: number }>;
-  caught: { id: string; name: string; speciesKey: string } | null;
+  /** A pack can yield more than one catch in a single battle. */
+  caught: Array<{ id: string; name: string; speciesKey: string }>;
   unlockedZone: string | null;
 }
 

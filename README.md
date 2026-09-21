@@ -37,6 +37,30 @@ npm run dev               # http://localhost:3000
 
 Create a character → world map → pick a zone → fight. `1`-`4` to answer, `Enter` to continue.
 
+## A trip into a zone
+
+A zone is not a door to a fight. Entering one starts a **run**: a branching route of ~10
+nodes you can see ahead of you, ending in a Warden.
+
+| node | what it is |
+|---|---|
+| **Encounter** | a fight, sometimes against a pack |
+| **Elite** | tougher, worth more, better catch odds |
+| **Camp** | heal 60% across the team, *or* pour XP into one creature |
+| **Cache** | gold, sometimes a lure that improves the next catch |
+| **Sign** | a short scene and a choice (reading encounters — next to build) |
+| **Warden** | clears the zone |
+
+**Damage carries between nodes.** That is what makes the route a decision: push on with
+what is left, spend a stop at Camp, or head back. Heading back is always safe — everything
+earned during a run is written as it happens, so a run that ends badly costs the
+completion bonus and nothing else. Nothing he earned is ever taken away.
+
+Maps are generated from `(zoneKey, seed)` and not stored, so saved progress can never
+drift from a map we can rebuild. `src/server/engine/run.ts` asserts over 300 seeds that
+every node is reachable from the entrance **and** can still reach the boss — a generator
+that can strand him on a dead-end branch is worse than no branching at all.
+
 ## How a battle works
 
 You have up to three creatures. Each contributes its element's spells to your spellbook.
@@ -47,19 +71,72 @@ You have up to three creatures. Each contributes its element's spells to your sp
   next (2×) and loses to the previous (½×).
 - The load-bearing consequence: **a correct answer with the wrong element does less damage
   than a plain Strike.** Reading well is necessary and no longer sufficient.
-- Weaken a wild creature below half health and **Snare** appears. Catching costs Focus, so
-  collecting competes with damage.
+- Weaken a wild creature below half health and **Catch** appears, showing live odds.
+  Catching costs Focus, so collecting competes with damage.
+- **Packs of up to three** appear from level 5, mixing elements — so which creature you
+  aim at is a second decision on top of which element you use. Catching one removes it and
+  the fight continues.
 
 Storm and bone have no starter line — **the only route to a third of the type chart is
 catching something**, which is what makes the collection loop load-bearing rather than
 decorative.
+
+## How this is tested (read this before adding a feature)
+
+Nothing about game logic is verified by driving a browser. Browser automation is slow,
+flaky, and — proven repeatedly on this project — misses the bugs anyway. Three bugs
+shipped behind that: a damage number destroyed mid-float by a second write to the same
+state slot, health dropping before the attack that caused it, and a catch that could
+soft-lock the battle. **Not one of those was a question about pixels.** They were all
+assertions about what is true at step N, and they are all now covered headlessly.
+
+Four tiers, in order of how much you should lean on them:
+
+| tier | what it proves | cost |
+|---|---|---|
+| **Pure engine** (`src/server/engine/`) | Elo, selection, damage, rewards, spaced review | microseconds |
+| **Turn timeline** (`turnTimeline.ts`) | what is on screen at each beat of a turn | microseconds |
+| **Statechart + `@xstate/graph`** (`flow/`) | every reachable state and transition of the battle | milliseconds |
+| **Component render** (jsdom, `*.test.tsx`) | that the screen survives states the engine can produce | milliseconds |
+| **Browser** | whether it *looks* right | minutes, and almost never |
+
+**The turn is data.** `turnTimeline()` expands a resolved turn into an array of frames —
+banner, damage spawns, VFX, health, hold duration. Tests walk that array with no clock
+and no DOM, so "the enemy's counterattack must not move the player's health bar in the
+same frame as your hit" is one line.
+
+**The flow is a statechart.** `flow/battleMachine.ts` is an XState v5 machine. The async
+boundary is modelled as *events*, not invoked actors, specifically so `@xstate/graph` can
+explore the whole thing: the suite walks every reachable state and asserts there are no
+dead ends, that every declared state is reachable, and that health and Focus are never
+negative anywhere in the graph. That is a proof, not a sample. The soft-lock that shipped
+would have been caught by it without anyone opening Chrome.
+
+The React component decides nothing. It sends events, performs the I/O the machine's
+state implies, and renders frames — 550 lines with 5 pieces of local state, down from 711
+with 19.
+
+**Component tests** exist because a crash reached the player that no engine test could
+catch: catching the last creature empties the pack, `target()` was declared as returning
+`Combatant` while actually returning `undefined`, and the screen died reading `.element`
+off it. The engine was right; the render was not. Opt a file in with a
+`// @vitest-environment jsdom` docblock.
+
+`target()` now returns `Combatant | undefined` so the compiler forces callers to handle
+it, and `newBattle` throws on an empty team or pack rather than building something that
+cannot be rendered. (`noUncheckedIndexedAccess` would have caught the whole class at
+compile time; enabling it surfaces 137 existing errors, so it is a worthwhile separate
+job rather than a drive-by.)
+
+**Where the browser is still the right tool:** layout and overlap, whether the art reads,
+whether the pacing *feels* right. Never for logic, state, timing or crashes.
 
 ## Balance is measured, not guessed
 
 ```bash
 npm run sim          # adaptive engine convergence
 npm run sim:battle   # fight length, win rate, Focus stranding
-npm test             # both, as assertions
+npm test             # all of the above, as assertions
 ```
 
 Every number below was wrong on the first pass and found by simulation:
@@ -75,6 +152,14 @@ Every number below was wrong on the first pass and found by simulation:
 - **Selection needs an exploration term**, or it starves the skills it knows least about.
 - **The catch window was unreachable at 30% health** — anyone strong enough to fight in a
   zone overkills straight past it. Now 50%, with a squared curve.
+- **Pack HP and attack scale separately.** Scaling them together compounds: a trio is both
+  longer *and* harder per turn, which is ~3x the damage taken over a fight. It dropped a
+  60%-accuracy reader from 73% to 62%.
+- **Packs are gated to level 5+.** Damage floors at 1 per attacker, so at level 1 a trio
+  deals at least 3 a turn against 34 health no matter how it is scaled — the tuning dial
+  simply stops responding. Measured win rate sat pinned near 63% whatever the value.
+- **Enemy attack is kept fractional.** Rounding it at creation floored pack members at 1
+  and made every pack-scale value collapse to the same integer.
 
 ## Content pipeline
 
@@ -123,6 +208,8 @@ licensing, and every sound is a number you can change.
 
 ```
 src/server/engine/     pure functions — elo, selection, battle, review, progression
+src/server/engine/flow/  the battle statechart (XState v5) + model-based tests
+src/server/engine/turnTimeline.ts  a turn expanded into assertable frames
 src/server/repo/       ALL database access (the portability seam)
 src/content/           skills, creatures, elements, spells, zones, bounties, assets
 src/components/        Sprite, battle VFX, HUD, spell picker
@@ -142,7 +229,7 @@ regenerate the initial migration, copy the data.
 
 Playable end to end: world map, five zones, elemental combat with a Focus economy, catching,
 a bestiary, team management with coverage display, evolution, daily bounties, and a parent
-dashboard. 140 tests.
+dashboard. 218 tests, none of which need a browser.
 
 Not built: passage dungeons (the schema and battle UI support them; no passages generated
 yet), zone questlines and bosses, gear and shops, and the generated content bank.

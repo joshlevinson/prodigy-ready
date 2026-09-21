@@ -22,7 +22,7 @@
  */
 
 import { assign, setup, type ActorRefFrom } from "xstate";
-import { chooseSpell, resolveAnswer, type BattleState } from "../battle";
+import { chooseSpell, resolveAnswer, setTarget, type BattleState } from "../battle";
 import { turnTimeline, type TurnFrame } from "../turnTimeline";
 import { spellFor } from "@/content/spells";
 import type { PresentedItem } from "@/content/itemSchema";
@@ -30,6 +30,11 @@ import type { GradedAnswer, Rewards } from "./types";
 
 export interface BattleContext {
   battle: BattleState;
+  /**
+   * The pack as it was at the start. Catching removes creatures from `battle.enemies`,
+   * so by the end of a fully-caught pack there is nothing left to compute rewards from.
+   */
+  packFaced: BattleState["enemies"];
   seenItemIds: string[];
   bestStreak: number;
 
@@ -56,6 +61,7 @@ export interface BattleContext {
 
 export type BattleMachineEvent =
   | { type: "CHOOSE_SPELL"; spellKey: string }
+  | { type: "SET_TARGET"; index: number }
   | { type: "QUESTION_LOADED"; question: PresentedItem | null; now: number }
   | { type: "ANSWER"; choiceIndex: number; now: number }
   | { type: "ANSWER_GRADED"; result: GradedAnswer }
@@ -123,6 +129,7 @@ export const battleMachine = setup({
     if (input.rng) injectedRng = input.rng;
     return {
       battle: input.battle,
+      packFaced: input.battle.enemies,
       seenItemIds: [],
       bestStreak: 0,
       spellKey: null,
@@ -154,6 +161,13 @@ export const battleMachine = setup({
         cursor: 0,
       }),
       on: {
+        // Aiming is free and reversible — it is a decision, not a commitment, so it
+        // must not cost a turn or lock anything in.
+        SET_TARGET: {
+          actions: assign({
+            battle: ({ context, event }) => setTarget(context.battle, event.index),
+          }),
+        },
         CHOOSE_SPELL: {
           guard: { type: "affordable", params: ({ event }) => ({ spellKey: event.spellKey }) },
           target: "loading",

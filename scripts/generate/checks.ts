@@ -22,8 +22,69 @@ const BANNED_STEM_PATTERNS: Array<[RegExp, string]> = [
 /** Correct answer noticeably longer than every distractor = answerable by length alone. */
 const LENGTH_TELL_RATIO = 1.6;
 
+/**
+ * Strip artifacts a model leaked into a string value.
+ *
+ * Small models constrained to a JSON schema sometimes emit the closing punctuation of the
+ * structure INTO the last string — output arrived ending `...idea of scarcity."],`. It
+ * parses fine and would have been shown to him verbatim.
+ */
+export function sanitizeText(text: string): string {
+  return text
+    .replace(/["\u201d\u2019]?\s*[\]\}],?\s*$/u, "")
+    .replace(/\\n/g, " ")
+    .trim();
+}
+
+export function sanitizeItem(item: Mcq4): Mcq4 {
+  return {
+    ...item,
+    stem: sanitizeText(item.stem),
+    teach: sanitizeText(item.teach),
+    options: item.options.map(sanitizeText) as Mcq4["options"],
+    rationales: item.rationales.map(sanitizeText) as Mcq4["rationales"],
+  };
+}
+
+/** "A. answer" / "B) answer" / "1. answer" — the interface supplies the label. */
+const OPTION_LABEL = /^\s*(?:[A-Da-d]\s*[.)\]:]|\d\s*[.)\]:])\s+/;
+
 export function checkItem(item: Mcq4): CheckFailure[] {
   const failures: CheckFailure[] = [];
+
+  // --- defects seen from a small local model -------------------------------------------
+  if (!item.stem.trim().endsWith("?")) {
+    failures.push({
+      code: "no-question",
+      detail: "stem never actually asks anything, so there is nothing to answer",
+    });
+  }
+
+  item.options.forEach((opt, i) => {
+    if (OPTION_LABEL.test(opt)) {
+      failures.push({ code: "labelled-option", detail: `option ${i} carries its own letter label` });
+    }
+  });
+
+  for (const [label, text] of [
+    ["stem", item.stem],
+    ["teach", item.teach],
+    ...item.options.map((o, i) => [`option ${i}`, o] as const),
+    ...item.rationales.map((r, i) => [`rationale ${i}`, r] as const),
+  ] as Array<[string, string]>) {
+    if (/["\u201d]\s*[\]\}]/u.test(text)) {
+      failures.push({ code: "json-leak", detail: `${label} contains JSON punctuation` });
+    }
+  }
+
+  item.rationales.forEach((r, i) => {
+    if (/\b(option|choice)\s+[A-D1-4]\b/i.test(r)) {
+      failures.push({
+        code: "rationale-by-letter",
+        detail: `rationale ${i} refers to an option by letter, which breaks once positions are rebalanced`,
+      });
+    }
+  });
 
   for (const [pattern, code] of BANNED_STEM_PATTERNS) {
     if (pattern.test(item.stem)) {

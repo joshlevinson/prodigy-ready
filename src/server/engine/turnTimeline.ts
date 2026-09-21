@@ -31,6 +31,8 @@ export interface DamageSpawn {
   amount: number;
   side: "enemy" | "player";
   effectiveness: Effectiveness;
+  /** Which combatant the number floats over — a pack needs this to place it. */
+  combatantId: string;
 }
 
 export interface TurnFrame {
@@ -42,12 +44,14 @@ export interface TurnFrame {
   /** Damage numbers that begin their float at the start of this frame. */
   spawns: DamageSpawn[];
   projectile: Element | null;
-  impact: { element: Element; side: "enemy" | "player" } | null;
-  flinch: "enemy" | "player" | null;
+  impact: { element: Element; side: "enemy" | "player"; combatantId: string } | null;
+  flinch: { side: "enemy" | "player"; combatantId: string } | null;
   shake: "" | "shake-sm" | "shake-lg";
   flare: Element | null;
   /** Null when no catch is in progress. */
   catchStage: CatchStage | null;
+  /** Which pack member the catch sequence is playing over. */
+  catchTargetId: string | null;
   /** Sound to fire as this frame begins. */
   sound:
     | { kind: "cast"; element: Element | null }
@@ -89,6 +93,7 @@ const EMPTY = {
   shake: "" as const,
   flare: null,
   catchStage: null,
+  catchTargetId: null,
   sound: null,
 };
 
@@ -125,6 +130,7 @@ export function turnTimeline(
 
       case "player-hit": {
         const attacker = shown.team[shown.activeIndex];
+        const struck = shown.enemies.find((e) => e.id === ev.targetId) ?? shown.enemies[0];
         push("announce-player", BEAT.announce, {
           banner: {
             text: `${attacker.name} uses ${spell?.name ?? "Strike"}`,
@@ -139,17 +145,21 @@ export function turnTimeline(
           push("projectile", BEAT.projectile, { projectile: element, flare: element });
         }
 
-        // Only the ENEMY's health moves here.
+        // Only the struck ENEMY's health moves here.
         shown = {
           ...shown,
-          enemy: { ...shown.enemy, hp: Math.max(0, shown.enemy.hp - ev.damage) },
+          enemies: shown.enemies.map((e) =>
+            e.id === ev.targetId ? { ...e, hp: Math.max(0, e.hp - ev.damage) } : e,
+          ),
           focus: after.focus,
           streak: after.streak,
         };
         push("player-strike", BEAT.strike, {
-          impact: element ? { element, side: "enemy" } : null,
-          flinch: "enemy",
-          spawns: [{ amount: ev.damage, side: "enemy", effectiveness: ev.effectiveness }],
+          impact: element ? { element, side: "enemy", combatantId: struck.id } : null,
+          flinch: { side: "enemy", combatantId: struck.id },
+          spawns: [
+            { amount: ev.damage, side: "enemy", effectiveness: ev.effectiveness, combatantId: struck.id },
+          ],
           shake: ev.effectiveness === "strong" ? "shake-lg" : "shake-sm",
           sound: { kind: "impact", effectiveness: ev.effectiveness },
           flare: element,
@@ -181,32 +191,41 @@ export function turnTimeline(
         break;
 
       case "catch-attempt": {
+        const quarry = shown.enemies.find((e) => e.id === ev.targetId) ?? shown.enemies[0];
         push("catch-bind", BEAT.catchBind, {
-          banner: { text: `${shown.enemy.name} is bound!`, tone: "callout" },
+          banner: { text: `${quarry.name} is bound!`, tone: "callout" },
           sound: { kind: "snare" },
+          catchTargetId: quarry.id,
         });
-        push("catch-draw", BEAT.catchDraw, { catchStage: "drawing" });
-
         // Three shakes with silence between. The silence is the mechanism — it is what
         // makes the third shake tense rather than just another frame.
+        push("catch-draw", BEAT.catchDraw, { catchStage: "drawing", catchTargetId: quarry.id });
+
         for (const stage of ["shake1", "shake2", "shake3"] as const) {
           push(`catch-${stage}`, BEAT.catchShake, {
-            catchStage: stage,
-            sound: { kind: "thump" },
+            catchStage: stage, catchTargetId: quarry.id, sound: { kind: "thump" },
           });
-          push(`catch-rest-after-${stage}`, BEAT.catchRest, { catchStage: "held" });
+          push(`catch-rest-after-${stage}`, BEAT.catchRest, {
+            catchStage: "held", catchTargetId: quarry.id,
+          });
         }
 
         push("catch-result", BEAT.catchResult, {
           catchStage: ev.success ? "caught" : "escaped",
+          catchTargetId: quarry.id,
           sound: ev.success ? { kind: "caught" } : { kind: "escaped" },
         });
+
+        if (ev.success) {
+          shown = { ...shown, enemies: shown.enemies.filter((e) => e.id !== ev.targetId) };
+        }
         break;
       }
 
       case "enemy-hit": {
+        const attacker = shown.enemies.find((e) => e.id === ev.sourceId) ?? shown.enemies[0];
         push("announce-enemy", BEAT.announceEnemy, {
-          banner: { text: `${shown.enemy.name} strikes back`, tone: "enemy" },
+          banner: { text: `${attacker.name} strikes back`, tone: "enemy" },
         });
 
         // Only OUR health moves here.
@@ -217,8 +236,13 @@ export function turnTimeline(
           ),
         };
         push("enemy-strike", BEAT.enemyStrike, {
-          flinch: "player",
-          spawns: [{ amount: ev.damage, side: "player", effectiveness: "neutral" }],
+          flinch: { side: "player", combatantId: shown.team[shown.activeIndex].id },
+          spawns: [
+            {
+              amount: ev.damage, side: "player", effectiveness: "neutral",
+              combatantId: shown.team[shown.activeIndex].id,
+            },
+          ],
           shake: "shake-sm",
           sound: { kind: "hurt" },
         });
@@ -239,6 +263,14 @@ export function turnTimeline(
         shown = { ...shown, activeIndex: after.activeIndex };
         push("swap", BEAT.announce, {
           banner: { text: `${next?.name ?? "Next up"} steps in`, tone: "player" },
+        });
+        break;
+      }
+
+      case "enemy-down": {
+        const downed = shown.enemies.find((e) => e.id === ev.combatantId);
+        push("enemy-down", BEAT.announce, {
+          banner: { text: `${downed?.name ?? "It"} falls`, tone: "player" },
         });
         break;
       }

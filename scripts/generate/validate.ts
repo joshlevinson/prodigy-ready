@@ -18,8 +18,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { Mcq4Schema, type Mcq4 } from "../../src/content/itemSchema";
-import { checkItem, findDuplicates, balancePositions, positionHistogram } from "./checks";
-import { MODEL, runBatch, requireApiKey, type BatchRequest } from "./client";
+import {
+  checkItem, findDuplicates, balancePositions, positionHistogram, sanitizeItem,
+} from "./checks";
+import {
+  checkOllama, providerFor, OLLAMA_JUDGE_MODEL, type GenerateRequest,
+} from "./providers";
 import { parseArgs } from "./args";
 
 const RecordSchema = z.object({
@@ -36,22 +40,26 @@ type Record_ = z.infer<typeof RecordSchema>;
 /** Ambiguity at or above this means two answers are defensible. */
 const AMBIGUITY_LIMIT = 3;
 
-const JUDGE_SYSTEM = `You are reviewing draft assessment items for a reading game. You are NOT told which answer is intended to be correct — that is the point. Answer each item as a careful student would, then judge it.
+const JUDGE_SYSTEM = `You are reviewing draft reading questions. You are NOT told which answer is intended to be correct — that is the point. Answer each one as a careful student would, then judge it.
 
-For each item return:
+Return:
 - \`answer\`: the index (0-3) of the option you believe is correct
-- \`ambiguity\`: 1-5, where 1 = exactly one defensible answer, 5 = several options are equally arguable
-- \`note\`: one short sentence, only if something is wrong with the item
+- \`ambiguity\`: 1-5. 1 = exactly one defensible answer. 5 = several are equally arguable
+- \`rationalesAligned\`: true only if EVERY explanation matches the option at its own index.
+  The explanations are given to you in the same order as the options. If the explanation
+  listed third is describing the second answer, this is false. This misalignment is common
+  and severe: it shows a student the reasoning for an answer they did not choose.
+- \`note\`: one short sentence, only when something is wrong
 
-Judge the item as written. If two options could both be argued by a reasonable student, say so — that is the most useful thing you can report.`;
+Judge the item exactly as written.`;
 
 const JUDGE_SCHEMA = {
   type: "object",
-  additionalProperties: false,
-  required: ["answer", "ambiguity"],
+  required: ["answer", "ambiguity", "rationalesAligned"],
   properties: {
     answer: { type: "integer", minimum: 0, maximum: 3 },
     ambiguity: { type: "integer", minimum: 1, maximum: 5 },
+    rationalesAligned: { type: "boolean" },
     note: { type: "string" },
     groundedInPassage: { type: "boolean" },
   },
@@ -60,6 +68,7 @@ const JUDGE_SCHEMA = {
 const JudgeSchema = z.object({
   answer: z.number().int().min(0).max(3),
   ambiguity: z.number().int().min(1).max(5),
+  rationalesAligned: z.boolean(),
   note: z.string().optional(),
   groundedInPassage: z.boolean().optional(),
 });
@@ -69,14 +78,23 @@ function judgePrompt(rec: Record_): string {
     ? `\nPASSAGE\n"""\n${rec.passageText}\n"""\n\nAlso set \`groundedInPassage\`: true only if the answer is derivable from the passage alone.\n`
     : "";
 
+  // The explanations go in WITHOUT saying which answer is keyed correct, so the judge
+  // has to work out both the answer and whether the explanations line up.
   return `${passage}
-ITEM
+QUESTION
 ${rec.item.stem}
 
+ANSWERS, in order:
 0. ${rec.item.options[0]}
 1. ${rec.item.options[1]}
 2. ${rec.item.options[2]}
-3. ${rec.item.options[3]}`;
+3. ${rec.item.options[3]}
+
+EXPLANATIONS, given in the same order as the answers above:
+0. ${rec.item.rationales[0]}
+1. ${rec.item.rationales[1]}
+2. ${rec.item.rationales[2]}
+3. ${rec.item.rationales[3]}`;
 }
 
 interface Verdict {
@@ -93,13 +111,20 @@ async function main() {
   }
 
   const useJudge = args["no-judge"] !== "true";
-  if (useJudge) requireApiKey();
+  const provider = providerFor(args.provider ?? "ollama", "judge");
+  if (useJudge && provider.name === "ollama") await checkOllama(OLLAMA_JUDGE_MODEL);
+  if (useJudge) console.log(`judging with ${provider.describe()}\n`);
 
   const raw = readFileSync(path, "utf8").trim().split("\n").filter(Boolean);
   const records: Record_[] = raw.map((line) => RecordSchema.parse(JSON.parse(line)));
   console.log(`Loaded ${records.length} items from ${path}\n`);
 
-  const verdicts: Verdict[] = records.map((record) => ({ record, rejections: [] }));
+  // Clean model artifacts before judging, so an item is not rejected for punctuation
+  // that the sanitizer would have removed anyway.
+  const verdicts: Verdict[] = records.map((record) => ({
+    record: { ...record, item: sanitizeItem(record.item) },
+    rejections: [],
+  }));
 
   // --- Stage 1: mechanical checks ----------------------------------------------------
   for (const v of verdicts) {
@@ -119,25 +144,24 @@ async function main() {
   console.log(`Stage 1-2: ${survivors.length}/${verdicts.length} passed mechanical checks`);
 
   if (useJudge && survivors.length > 0) {
-    const requests: BatchRequest[] = survivors.map((v, i) => ({
-      custom_id: `judge-${i}`,
-      params: {
-        model: MODEL,
-        max_tokens: 4000,
-        system: JUDGE_SYSTEM,
-        thinking: { type: "adaptive" },
-        output_config: { format: { type: "json_schema", schema: JUDGE_SCHEMA } },
-        messages: [{ role: "user", content: judgePrompt(v.record) }],
-      } as never,
+    const requests: GenerateRequest[] = survivors.map((v, i) => ({
+      customId: `judge-${i}`,
+      system: JUDGE_SYSTEM,
+      schema: JUDGE_SCHEMA,
+      prompt: judgePrompt(v.record),
+      maxTokens: 4000,
     }));
 
-    const outcomes = await runBatch(
-      requests,
-      (text) => JudgeSchema.parse(JSON.parse(text)),
-      { label: "judge" },
+    const outcomes = await provider.run(requests, "judge");
+    const byId = new Map(
+      outcomes.map((o) => {
+        try {
+          return [o.customId, { value: o.text ? JudgeSchema.parse(JSON.parse(o.text)) : null, error: o.error }] as const;
+        } catch (err) {
+          return [o.customId, { value: null, error: `unparseable: ${String(err).slice(0, 80)}` }] as const;
+        }
+      }),
     );
-
-    const byId = new Map(outcomes.map((o) => [o.customId, o]));
 
     survivors.forEach((v, i) => {
       const outcome = byId.get(`judge-${i}`);
@@ -159,6 +183,12 @@ async function main() {
 
       if (j.ambiguity >= AMBIGUITY_LIMIT) {
         v.rejections.push(`ambiguous: rated ${j.ambiguity}/5${j.note ? ` — ${j.note}` : ""}`);
+      }
+
+      if (!j.rationalesAligned) {
+        // Observed repeatedly from a 20B model: schema-valid, reads fine, and shows the
+        // student the reasoning for an answer they did not pick.
+        v.rejections.push(`rationales-misaligned${j.note ? `: ${j.note}` : ""}`);
       }
 
       if (v.record.passageText && j.groundedInPassage === false) {

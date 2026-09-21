@@ -38,7 +38,7 @@ const graded = (correct: boolean): GradedAnswer => ({
 
 const REWARDS = {
   xp: 10, gold: 5, levelsGained: 0, newLevel: 5,
-  evolved: [], caught: null, unlockedZone: null,
+  evolved: [], caught: [], unlockedZone: null,
 };
 
 /**
@@ -166,7 +166,7 @@ describe("the battle machine has no dead ends", () => {
         const ctx = step.state.context;
         expect(ctx.battle.focus, `focus went negative at ${JSON.stringify(step.state.value)}`)
           .toBeGreaterThanOrEqual(0);
-        expect(ctx.battle.enemy.hp).toBeGreaterThanOrEqual(0);
+        for (const e of ctx.battle.enemies) expect(e.hp).toBeGreaterThanOrEqual(0);
         for (const c of ctx.battle.team) expect(c.hp).toBeGreaterThanOrEqual(0);
       }
     }
@@ -231,7 +231,7 @@ describe("running the machine for real", () => {
     // Skip rather than wait out the beats; the pacing is asserted on the timeline itself.
     actor.send({ type: "SKIP" });
     expect(actor.getSnapshot().value).toBe("reviewing");
-    expect(actor.getSnapshot().context.battle.enemy.hp).toBeLessThan(120);
+    expect(actor.getSnapshot().context.battle.enemies[0].hp).toBeLessThan(120);
 
     actor.send({ type: "CONTINUE" });
     expect(actor.getSnapshot().value).toBe("choosing");

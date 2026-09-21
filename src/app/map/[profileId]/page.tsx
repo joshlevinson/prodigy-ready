@@ -86,7 +86,7 @@ export default async function MapPage({
                   </span>
                 </div>
               ) : (
-                <Link href={`/play/${profileId}?zone=${zone.key}`}
+                <Link href={`/zone/${profileId}/${zone.key}`}
                       className="group flex flex-col items-center transition hover:scale-105">
                   <ZonePin zoneKey={zone.key} element={zone.element} />
                   <span className="mt-1 rounded bg-black/85 px-2 py-0.5 text-[11px] font-bold">

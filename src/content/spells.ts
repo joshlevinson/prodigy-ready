@@ -64,14 +64,21 @@ export const SNARE: Spell = {
   blurb: "Try to catch this weakened creature.",
 };
 
+/**
+ * Braces for the CURRENT turn, not the next one.
+ *
+ * The pack takes its turn after every action, including this one, so the hit Guard
+ * halves is the one that immediately follows it. "Halve the next hit" was the old
+ * single-enemy phrasing and described behaviour the game no longer has.
+ */
 export const GUARD: Spell = {
   key: "guard",
-  name: "Guard",
+  name: "Brace",
   element: null,
   kind: "guard",
   focusCost: 1,
   power: 0,
-  blurb: "Halve the next hit you take.",
+  blurb: "Take half damage from this turn's attacks.",
 };
 
 /**
