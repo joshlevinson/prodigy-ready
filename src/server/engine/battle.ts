@@ -112,9 +112,24 @@ const PACK_TABLE: ReadonlyArray<{
  *
  * Tuning these per-member instead produced a pack of two that was HARDER than a pack of
  * three, which is the sort of thing only a simulator tells you.
+ *
+ * RETUNED when the field became matched — a trio is now three-against-three, not
+ * three-against-one, and the handicap these carried had to come off. The surprise was the
+ * direction: matched 3v3 got HARDER, not easier, because the lead still throws one attack
+ * a turn while the pack carried 1.8x total health. Fights stretched to 19 questions and
+ * the struggling reader's win rate fell to 70%. Health came down and threat went up, which
+ * shortens the fight without softening it:
+ *
+ *   matched     questions   60% reader   77% reader
+ *   1v1              10         91%          --
+ *   2v2              13         88%          --
+ *   3v3              15         77%         91%
+ *
+ * Monotonic by pack size, and the reader we tune against still takes a trio three times in
+ * four. Do not change these without a `npm run sim:battle` run that says why.
  */
-export const PACK_HP_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.725, 3: 0.6 };
-export const PACK_ATTACK_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.5, 3: 0.36 };
+export const PACK_HP_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.58, 3: 0.44 };
+export const PACK_ATTACK_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.60, 3: 0.46 };
 
 export function packWeightsFor(level: number) {
   return (PACK_TABLE.find((row) => level >= row.minLevel) ?? PACK_TABLE[PACK_TABLE.length - 1])
@@ -152,6 +167,19 @@ export type BattlePhase = "choosing" | "question" | "after-hint" | "over";
 
 export interface BattleState {
   team: Combatant[];
+  /**
+   * Indices into `team` that are on the field, matched to the size of the pack faced.
+   * Facing one creature you send one; facing three, or a boss, you send everyone you
+   * have. Fainted members stay in the field so the scene keeps its layout, exactly as
+   * defeated enemies stay in `enemies`.
+   */
+  field: number[];
+  /**
+   * Which fielded creature is acting this turn — an index into `team`, always one of
+   * `field`. It ROTATES: a turn belongs to one creature, and the next turn belongs to the
+   * next one, so every creature on the field gets its own action rather than two of them
+   * standing behind the one in front.
+   */
   activeIndex: number;
   /**
    * The opposing pack, 1-3 strong. Defeated members stay in the array at 0 hp so the
@@ -186,7 +214,7 @@ export type TurnEvent =
   | { type: "spell-fizzled"; spellKey: string }
   | { type: "hint-offered" }
   | { type: "guard-raised" }
-  | { type: "enemy-hit"; damage: number; blocked: boolean; sourceId: string }
+  | { type: "enemy-hit"; damage: number; blocked: boolean; sourceId: string; targetId: string }
   | { type: "creature-fainted"; combatantId: string }
   | { type: "swapped-in"; combatantId: string }
   | { type: "catch-attempt"; chance: number; success: boolean; targetId: string }
@@ -203,7 +231,23 @@ export interface TurnResult {
 
 // ---- setup -------------------------------------------------------------------------------
 
-export function newBattle(team: Combatant[], enemies: Combatant | Combatant[]): BattleState {
+/**
+ * How many creatures go out against a given pack.
+ *
+ * Matched, so a lone creature is never surrounded: one enemy, one of yours; three enemies,
+ * three of yours. A boss is the exception and always faces the whole team, because that is
+ * the fight the run has been building toward.
+ */
+export function deploymentFor(packSize: number, teamSize: number, boss = false): number {
+  if (teamSize <= 0) return 0;
+  return boss ? teamSize : Math.max(1, Math.min(packSize, teamSize));
+}
+
+export function newBattle(
+  team: Combatant[],
+  enemies: Combatant | Combatant[],
+  options: { boss?: boolean } = {},
+): BattleState {
   const pack = Array.isArray(enemies) ? enemies : [enemies];
 
   // Fail at construction rather than produce a battle that cannot be rendered. `active()`
@@ -213,8 +257,11 @@ export function newBattle(team: Combatant[], enemies: Combatant | Combatant[]): 
   if (team.length === 0) throw new Error("a battle needs at least one creature on the team");
   if (pack.length === 0) throw new Error("a battle needs at least one enemy");
 
+  const deployed = deploymentFor(pack.length, team.length, options.boss);
+
   return {
     team,
+    field: Array.from({ length: deployed }, (_, i) => i),
     activeIndex: 0,
     enemies: pack,
     targetIndex: 0,
@@ -231,6 +278,69 @@ export function newBattle(team: Combatant[], enemies: Combatant | Combatant[]): 
 
 export function active(state: BattleState): Combatant {
   return state.team[state.activeIndex];
+}
+
+/** The creatures on the field, in the order they stand. */
+export function fieldOf(state: BattleState): Combatant[] {
+  return state.field.map((i) => state.team[i]).filter((c): c is Combatant => c !== undefined);
+}
+
+export function livingField(state: BattleState): Combatant[] {
+  return fieldOf(state).filter((c) => c.hp > 0);
+}
+
+/** Team members not on the field, who may be sent in to replace someone. */
+export function benchOf(state: BattleState): Combatant[] {
+  return state.team.filter((_, i) => !state.field.includes(i));
+}
+
+/**
+ * Hand the turn to the next creature on the field.
+ *
+ * This is what makes a team a team: an action belongs to one creature, and the next action
+ * belongs to the next one. Fainted creatures are skipped, and with one creature out it is
+ * simply always that creature's turn.
+ */
+export function advanceLead(state: BattleState): BattleState {
+  const living = state.field.filter((i) => (state.team[i]?.hp ?? 0) > 0);
+  if (living.length === 0) return state;
+
+  const at = living.indexOf(state.activeIndex);
+  const next = living[(at + 1) % living.length];
+  return next === state.activeIndex ? state : { ...state, activeIndex: next };
+}
+
+/**
+ * Whether the player may hand this creature the turn.
+ *
+ * A fainted creature cannot act or be sent in, and re-picking whoever is already acting is
+ * not a move. Everything else is allowed: bringing a team means being able to use it.
+ */
+export function canSwitchTo(state: BattleState, index: number): boolean {
+  const next = state.team[index];
+  return next !== undefined && next.hp > 0 && index !== state.activeIndex;
+}
+
+/**
+ * Give the turn to another creature.
+ *
+ * Two things in one, because from the player's side they are the same gesture — "this one
+ * goes now". A creature already on the field simply takes the turn; one on the bench comes
+ * on in place of whoever was about to act.
+ *
+ * Free, and only offered before the question: like aiming, it is a decision rather than a
+ * commitment. Charging a turn for it would land the cost of bringing the wrong creature on
+ * the reader, and the point of a team is that he chooses who acts and who takes the hit.
+ */
+export function switchTo(state: BattleState, index: number): BattleState {
+  if (!canSwitchTo(state, index)) return state;
+  if (state.field.includes(index)) return { ...state, activeIndex: index };
+
+  return {
+    ...state,
+    field: state.field.map((i) => (i === state.activeIndex ? index : i)),
+    activeIndex: index,
+  };
 }
 
 /**
@@ -454,24 +564,40 @@ export function resolveAnswer(state: BattleState, input: AnswerInput): TurnResul
   packAttacks(next, events);
   finish(next, events);
 
-  return { state: next, events, creditWeight: afterHint ? AFTER_HINT_WEIGHT : 1 };
+  // The action belonged to one creature; the next one belongs to the creature beside it.
+  const rotated = next.outcome === null ? advanceLead(next) : next;
+
+  return { state: rotated, events, creditWeight: afterHint ? AFTER_HINT_WEIGHT : 1 };
 }
 
 /**
  * Every living pack member takes its turn.
  *
+ * Each one picks a different defender, so three enemies hit three of your creatures rather
+ * than all piling onto whoever happens to be in front. That is the whole reason the field
+ * is matched to the pack: the damage is the same, but it lands across three health bars,
+ * and no single creature gets deleted while the other two watch.
+ *
  * Guard halves only the FIRST hit of the round, not each one — otherwise a single point
  * of Focus would blunt a whole trio and the pack would stop mattering.
  */
 function packAttacks(state: BattleState, events: TurnEvent[]) {
+  let spread = 0;
   for (const enemy of state.enemies) {
     if (enemy.hp === 0) continue;
-    if (state.team.every((c) => c.hp === 0)) return;
-    applyEnemyAttack(state, events, enemy);
+    const defenders = state.field.filter((i) => (state.team[i]?.hp ?? 0) > 0);
+    if (defenders.length === 0) return;
+    applyEnemyAttack(state, events, enemy, defenders[spread % defenders.length]);
+    spread++;
   }
 }
 
-function applyEnemyAttack(state: BattleState, events: TurnEvent[], enemy: Combatant) {
+function applyEnemyAttack(
+  state: BattleState,
+  events: TurnEvent[],
+  enemy: Combatant,
+  defenderIndex: number,
+) {
   if (enemy.hp === 0) return;
 
   const blocked = state.guarding;
@@ -480,18 +606,26 @@ function applyEnemyAttack(state: BattleState, events: TurnEvent[], enemy: Combat
   const damage = Math.max(1, Math.round(raw));
   state.guarding = false;
 
-  const target = { ...state.team[state.activeIndex] };
+  const target = { ...state.team[defenderIndex] };
   target.hp = Math.max(0, target.hp - damage);
-  state.team[state.activeIndex] = target;
+  state.team[defenderIndex] = target;
 
-  events.push({ type: "enemy-hit", damage, blocked, sourceId: enemy.id });
+  events.push({ type: "enemy-hit", damage, blocked, sourceId: enemy.id, targetId: target.id });
 
   if (target.hp === 0) {
     events.push({ type: "creature-fainted", combatantId: target.id });
-    const nextUp = state.team.findIndex((c) => c.hp > 0);
-    if (nextUp >= 0) {
-      state.activeIndex = nextUp;
-      events.push({ type: "swapped-in", combatantId: state.team[nextUp].id });
+
+    // Someone on the bench takes the empty place on the field.
+    const reserve = state.team.findIndex((c, i) => c.hp > 0 && !state.field.includes(i));
+    if (reserve >= 0) {
+      state.field = state.field.map((i) => (i === defenderIndex ? reserve : i));
+      events.push({ type: "swapped-in", combatantId: state.team[reserve].id });
+    }
+
+    // If the creature whose turn it was has fallen, the turn passes to someone standing.
+    if (state.activeIndex === defenderIndex) {
+      const standing = state.field.filter((i) => (state.team[i]?.hp ?? 0) > 0);
+      if (standing.length > 0) state.activeIndex = standing[0];
     }
   }
 }

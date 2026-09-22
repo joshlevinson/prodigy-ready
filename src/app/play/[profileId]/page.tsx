@@ -60,6 +60,7 @@ export default async function PlayPage({
       team={carried}
       enemies={scaled}
       runNodeId={nodeParam ?? null}
+      boss={node?.kind === "boss"}
       lure={run?.lure ?? false}
     />
   );

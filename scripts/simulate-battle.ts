@@ -98,7 +98,7 @@ export function simulateFight(opts: {
   const { teamKeys, enemyKey, level, accuracy, policy, rng } = opts;
 
   const team = makeTeam(teamKeys, level);
-  const book = spellbookFor(team.map((c) => c.element as Element));
+
   const packSize = opts.packSize ?? rollPackSize(level, rng);
   const pack = Array.from({ length: packSize }, (_, slot) =>
     makeEnemy(enemyKey, level, packSize, slot),
@@ -152,6 +152,8 @@ export function runBatch(opts: {
   policy: Policy;
   trials?: number;
   seed?: number;
+  /** Force the pack size, so a matched field can be tuned one size at a time. */
+  packSize?: 1 | 2 | 3;
 }) {
   const { trials = 300, seed = 1 } = opts;
   const rng = makeRng(seed);
@@ -190,6 +192,25 @@ if (process.argv[1]?.endsWith("simulate-battle.ts")) {
   const toughFoes = SPECIES.filter((s) => s.kind === "wild" && s.rarity === 3).map((s) => s.key);
 
   const scenarios: Array<[string, Parameters<typeof runBatch>[0]]> = [
+    // Matched fields, one pack size at a time. A trio is now three-against-three rather
+    // than three-against-one, so the handicap the pack scaling used to carry has to come
+    // off — and by how much is a question only these rows answer.
+    ["matched 1v1, struggling (60%)", {
+      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.6, policy: "naive", packSize: 1,
+    }],
+    ["matched 2v2, struggling (60%)", {
+      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.6, policy: "naive", packSize: 2,
+    }],
+    ["matched 3v3, struggling (60%)", {
+      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.6, policy: "naive", packSize: 3,
+    }],
+    ["matched 3v3, typical (77%)", {
+      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.77, policy: "naive", packSize: 3,
+    }],
     ["level 1, one starter, common foes, 77% accuracy", {
       teamKeys: ["cinderpup"], enemyKeys: commonFoes, level: 1, accuracy: 0.77, policy: "naive",
     }],

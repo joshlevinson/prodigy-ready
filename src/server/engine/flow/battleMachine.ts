@@ -22,7 +22,9 @@
  */
 
 import { assign, setup, type ActorRefFrom } from "xstate";
-import { chooseSpell, resolveAnswer, setTarget, type BattleState } from "../battle";
+import {
+  canSwitchTo, chooseSpell, resolveAnswer, setTarget, switchTo, type BattleState,
+} from "../battle";
 import { turnTimeline, type TurnFrame } from "../turnTimeline";
 import { spellFor } from "@/content/spells";
 import type { PresentedItem } from "@/content/itemSchema";
@@ -62,6 +64,7 @@ export interface BattleContext {
 export type BattleMachineEvent =
   | { type: "CHOOSE_SPELL"; spellKey: string }
   | { type: "SET_TARGET"; index: number }
+  | { type: "SWITCH_TO"; index: number }
   | { type: "QUESTION_LOADED"; question: PresentedItem | null; now: number }
   | { type: "ANSWER"; choiceIndex: number; now: number }
   | { type: "ANSWER_GRADED"; result: GradedAnswer }
@@ -166,6 +169,13 @@ export const battleMachine = setup({
         SET_TARGET: {
           actions: assign({
             battle: ({ context, event }) => setTarget(context.battle, event.index),
+          }),
+        },
+        // Same reasoning as aiming: free, reversible, and only before the question.
+        SWITCH_TO: {
+          guard: ({ context, event }) => canSwitchTo(context.battle, event.index),
+          actions: assign({
+            battle: ({ context, event }) => switchTo(context.battle, event.index),
           }),
         },
         CHOOSE_SPELL: {

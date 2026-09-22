@@ -59,11 +59,19 @@ const ROOT_DESTINATION: Record<string, string> = {
  */
 const SHEETS = new Set(["icons", "projectiles", "attack-effects"]);
 
+/**
+ * The only directories this script may write to, as an allowlist rather than "everything
+ * under assets". It previously walked every subdirectory, which meant a --force run
+ * re-encoded all 84 creature sprites from their alpha-less PNG sources and destroyed the
+ * cut-out backgrounds. Creature sprites, effect frames and the icon set are each produced
+ * by their own pipeline and are not this script's business.
+ */
+const CONVERTIBLE = new Set(["routes", "backgrounds"]);
+
 /** Widest the game ever draws these, times a bit of headroom for high-density screens. */
 const MAX_WIDTH: Record<string, number> = {
   routes: 2048,
   backgrounds: 1920,
-  creatures: 1024,
 };
 
 const SOURCE = /\.(jpe?g|png)$/i;
@@ -129,8 +137,8 @@ const force = process.argv.includes("--force");
 console.log(`(root)`);
 convertRoot(force);
 for (const entry of readdirSync(ROOT)) {
-  if (statSync(join(ROOT, entry)).isDirectory()) {
-    console.log(entry);
-    convertDir(entry, force);
-  }
+  if (!statSync(join(ROOT, entry)).isDirectory()) continue;
+  if (!CONVERTIBLE.has(entry)) continue;
+  console.log(entry);
+  convertDir(entry, force);
 }

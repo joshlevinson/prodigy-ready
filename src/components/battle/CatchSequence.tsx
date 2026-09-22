@@ -46,10 +46,18 @@ export function CatchSequence({
     <div className="pointer-events-none absolute inset-0 z-50" aria-hidden>
       <svg
         width="210" height="210" viewBox="0 0 100 100"
+        // Nothing here is allowed to be clipped by the box it is drawn in.
+        overflow="visible"
         className={stage === "drawing" ? "sigil-open" : ""}
-        style={{ position: "absolute", left: at.x, top: at.y + 60, transform: "translate(-50%, -50%)" }}
+        style={{ position: "absolute", left: `${at.x}%`, top: `${at.y + 5}%`, transform: "translate(-50%, -50%)" }}
       >
-        <g className="sigil-spin" style={{ transformOrigin: "50px 50px" }}>
+        {/*
+          Percentages, not user units. `transformOrigin` is resolved in CSS pixels, and the
+          svg renders at 210px while the viewBox is 100 wide — so "50px" pivoted about a
+          quarter of the way in rather than the centre. The sigil orbited off-axis and swung
+          outside its own viewport, which is what cut the catch animation in half.
+        */}
+        <g className="sigil-spin" style={{ transformOrigin: "50% 50%" }}>
           <circle cx="50" cy="50" r="40" fill="none" stroke="var(--accent)" strokeWidth="1.5" opacity="0.85" />
           <circle cx="50" cy="50" r="31" fill="none" stroke="var(--accent)" strokeWidth="0.8"
                   strokeDasharray="5 7" opacity="0.7" />
@@ -70,7 +78,7 @@ export function CatchSequence({
             shaking ? "seal-shake" : stage === "caught" ? "seal-burst"
               : stage === "escaped" ? "seal-crack" : ""
           }
-          style={{ position: "absolute", left: at.x, top: at.y + 20, transform: "translate(-50%, -50%)" }}
+          style={{ position: "absolute", left: `${at.x}%`, top: `${at.y + 2}%`, transform: "translate(-50%, -50%)" }}
         >
           <div
             className="flex h-24 w-24 items-center justify-center rounded-full border-4"
@@ -87,7 +95,7 @@ export function CatchSequence({
 
       {shakesSoFar !== undefined && !resolved && (
         <div className="absolute flex gap-1.5"
-             style={{ left: at.x, top: at.y + 100, transform: "translateX(-50%)" }}>
+             style={{ left: `${at.x}%`, top: `${at.y + 9}%`, transform: "translateX(-50%)" }}>
           {[1, 2, 3].map((n) => (
             <span key={n} className="h-2.5 w-2.5 rounded-full transition-colors"
                   style={{ background: n <= shakesSoFar ? "var(--accent)" : "rgba(255,255,255,0.2)" }} />
@@ -97,7 +105,7 @@ export function CatchSequence({
 
       {resolved && (
         <div className="pop-in absolute whitespace-nowrap"
-             style={{ left: at.x, top: at.y - 40, transform: "translateX(-50%)" }}>
+             style={{ left: `${at.x}%`, top: `${at.y - 4}%`, transform: "translateX(-50%)" }}>
           <span className="text-3xl font-black"
                 style={{
                   color: stage === "caught" ? "var(--good)" : "var(--bad)",

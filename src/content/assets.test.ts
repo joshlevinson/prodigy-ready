@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import sharp from "sharp";
 import { join, resolve } from "node:path";
 import {
   allAssetPaths, creatureSprite, elementImpactFrames, elementProjectile, zoneBackground,
@@ -127,5 +128,55 @@ describe("no hardcoded asset paths outside the manifest", () => {
       offenders,
       `these bypass the manifest, so an art swap will miss them:\n${offenders.join("\n")}`,
     ).toEqual([]);
+  });
+});
+
+describe("sprites composite over a backdrop", () => {
+  /**
+   * Every creature is drawn over a dark scene, so a sprite without an alpha channel shows
+   * up as a white box around the creature.
+   *
+   * This exists because it happened twice. Once in a commit that re-encoded fourteen
+   * sprites from their alpha-less PNG sources, and once when an asset conversion script
+   * walked directories it had no business in and did the same to all eighty-four. Nothing
+   * failed either time — the game rendered, the tests passed, and it was only caught by
+   * eye, in a screenshot, mid-battle.
+   */
+  const sprites = readdirSync(join(PUBLIC, "assets/creatures")).filter((f) =>
+    f.endsWith(".webp"),
+  );
+
+  it("has sprites to check", () => {
+    expect(sprites.length).toBeGreaterThan(50);
+  });
+
+  it.concurrent("every creature sprite has an alpha channel", async () => {
+    const opaque: string[] = [];
+    for (const file of sprites) {
+      const meta = await sharp(join(PUBLIC, "assets/creatures", file)).metadata();
+      if (!meta.hasAlpha) opaque.push(file);
+    }
+    expect(
+      opaque,
+      `these will render in a white box:\n${opaque.join("\n")}`,
+    ).toEqual([]);
+  });
+
+  it.concurrent("every creature sprite is actually cut out, not just alpha-capable", async () => {
+    // An alpha channel that is fully opaque is the same white box with extra bytes.
+    const uncut: string[] = [];
+    for (const file of sprites) {
+      const img = sharp(join(PUBLIC, "assets/creatures", file));
+      const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const at = (x: number, y: number) => data[(y * info.width + x) * info.channels + 3];
+      const corners = [
+        at(2, 2),
+        at(info.width - 3, 2),
+        at(2, info.height - 3),
+        at(info.width - 3, info.height - 3),
+      ];
+      if (corners.some((a) => a > 8)) uncut.push(file);
+    }
+    expect(uncut, `background still opaque in:\n${uncut.join("\n")}`).toEqual([]);
   });
 });

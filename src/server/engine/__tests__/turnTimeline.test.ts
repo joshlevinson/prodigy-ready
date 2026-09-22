@@ -276,7 +276,7 @@ describe("timeline integrity", () => {
 
   it("produces frames for every spell in a real spellbook", () => {
     // Cheap guard against a new spell kind falling through the switch unpresented.
-    for (const spell of spellbookFor(["ember"])) {
+    for (const spell of spellbookFor({ element: "ember", level: 20 })) {
       if (spell.kind === "snare") continue;
       const { frames } = playTurn({ ...newBattle([mob()], foe("frost")), focus: 9 }, spell.key);
       expect(frames.length, `${spell.key} produced no frames`).toBeGreaterThan(1);

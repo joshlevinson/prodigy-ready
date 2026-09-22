@@ -17,7 +17,8 @@ import { useMachine } from "@xstate/react";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  newBattle, canSnare, active, catchChance, target, type Combatant,
+  newBattle, canSnare, active, catchChance, target, fieldOf,
+  type BattleState, type Combatant,
 } from "@/server/engine/battle";
 import { battleMachine } from "@/server/engine/flow/battleMachine";
 import type { GradedAnswer } from "@/server/engine/flow/types";
@@ -27,12 +28,14 @@ import type { Element } from "@/content/elements";
 import { zoneBackground, type ZoneKey } from "@/content/assets";
 import { Sprite, ContactShadow } from "@/components/Sprite";
 import { EnemyRow } from "@/components/battle/EnemyRow";
+import { AllyRow, allySpot } from "@/components/battle/AllyRow";
 import {
   CastFlare, DamageLayer, ImpactBurst, Projectile, type FloatingDamage,
 } from "@/components/battle/Effects";
 import { TurnBanner } from "@/components/battle/TurnBanner";
 import { CatchSequence } from "@/components/battle/CatchSequence";
 import { FocusMeter, Nameplate, PlayerFigure } from "@/components/battle/Hud";
+import { TeamBar } from "@/components/battle/TeamBar";
 import { SpellPicker } from "@/components/battle/SpellPicker";
 import { initAudio, isMuted, setMuted, sfx } from "@/lib/audio";
 import { getSpeed, initPacing, scale, setSpeed, type Speed } from "@/lib/pacing";
@@ -49,6 +52,7 @@ const PLAYER_ANCHOR = { x: 24, y: 62 };
 
 export function Battle({
   profileId, zone, team: initialTeam, enemies: initialEnemies, runNodeId = null, lure = false,
+  boss = false,
 }: {
   profileId: string;
   zone: ZoneView;
@@ -57,9 +61,14 @@ export function Battle({
   /** Set when this fight is a node on a run, so health and progress carry. */
   runNodeId?: string | null;
   lure?: boolean;
+  /** A boss fields the whole team, whatever the size of the pack it brought. */
+  boss?: boolean;
 }) {
   const [snapshot, send] = useMachine(battleMachine, {
-    input: { battle: newBattle(initialTeam, initialEnemies), speedScale: scale(1000) / 1000 },
+    input: {
+      battle: newBattle(initialTeam, initialEnemies, { boss }),
+      speedScale: scale(1000) / 1000,
+    },
   });
 
   const [floats, setFloats] = useState<FloatingDamage[]>([]);
@@ -69,10 +78,7 @@ export function Battle({
   /** Guards the async effects below against React's double-invoke in development. */
   const inFlightRef = useRef<string | null>(null);
 
-  const spellbook = useMemo(
-    () => spellbookFor(initialTeam.map((c) => c.element as Element)),
-    [initialTeam],
-  );
+
 
   useEffect(() => {
     initAudio();
@@ -90,9 +96,11 @@ export function Battle({
     ) => {
       const anchor = anchorOverride ?? (side === "enemy" ? ENEMY_ANCHOR : PLAYER_ANCHOR);
       const id = ++floatIdRef.current;
+      // Just above whoever was hit. This used to be a fixed 14% of the viewport, so every
+      // number floated in the same spot no matter which creature took the damage.
       setFloats((cur) => [
         ...cur,
-        { id, amount, effectiveness, at: { x: window.innerWidth * (anchor.x / 100), y: window.innerHeight * 0.14 } },
+        { id, amount, effectiveness, at: { x: anchor.x, y: Math.max(4, anchor.y - 10) } },
       ]);
       setTimeout(() => setFloats((cur) => cur.filter((f) => f.id !== id)), 1100);
     },
@@ -219,7 +227,7 @@ export function Battle({
     for (const spawn of frame.spawns) {
       pushFloat(
         spawn.amount, spawn.side, spawn.effectiveness,
-        anchorFor(ctx.battle.enemies, spawn.combatantId),
+        anchorFor(ctx.battle, spawn.combatantId),
       );
     }
     playSound(frame.sound, currentSpell(ctx.spellKey, spellbook)?.element ?? null);
@@ -256,6 +264,9 @@ export function Battle({
 
   const battle = ctx.battle;
   const you = active(battle);
+  // Follows whoever is acting: each creature brings its own moves, so this changes as the
+  // turn passes down the field and as creatures are switched in.
+  const spellbook = spellbookFor(you);
   const quiet = snapshot.matches("asking");
   const question = ctx.question;
   const result = ctx.result;
@@ -302,6 +313,15 @@ export function Battle({
             hp={you.hp} maxHp={you.maxHp} versus={aim?.element}
           />
           <FocusMeter focus={battle.focus} />
+          <TeamBar
+            team={battle.team}
+            activeIndex={battle.activeIndex}
+            canSwitch={snapshot.matches("choosing")}
+            onSwitch={(index) => {
+              sfx.select();
+              send({ type: "SWITCH_TO", index });
+            }}
+          />
         </div>
 
         {aim && canSnare(battle) && snapshot.matches("choosing") && (
@@ -355,29 +375,38 @@ export function Battle({
           }}
         />
 
-        <div className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-end gap-1"
-             style={{ left: `${PLAYER_ANCHOR.x}%`, top: `${PLAYER_ANCHOR.y}%` }}>
+        <div className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+             style={{ left: `${PLAYER_ANCHOR.x - 13}%`, top: `${PLAYER_ANCHOR.y + 4}%` }}>
           <PlayerFigure pose={snapshot.matches("animating") ? "cast" : "idle"} size={140} />
-          <div className={`relative ${playerSpriteClass(frame, you.id, quiet)}`}>
-            <Sprite speciesKey={you.speciesKey} spriteKey={you.spriteKey}
-                    facing="right" size={185} eager alt={you.name} />
-            <ContactShadow width={132} />
-          </div>
         </div>
+
+        <AllyRow
+          field={fieldOf(battle)}
+          activeId={you.id}
+          frame={frame}
+          quiet={quiet}
+          selectable={snapshot.matches("choosing")}
+          onTakeTurn={(slot) => {
+            const index = battle.field[slot];
+            if (index === undefined) return;
+            sfx.select();
+            send({ type: "SWITCH_TO", index });
+          }}
+        />
 
         {frame?.projectile && (
           <Projectile
             key={`${frame.projectile.fromId}->${frame.projectile.toId}`}
             element={frame.projectile.element}
-            from={screenPoint(anchorFor(battle.enemies, frame.projectile.fromId))}
-            to={screenPoint(anchorFor(battle.enemies, frame.projectile.toId))}
+            from={anchorFor(battle, frame.projectile.fromId)}
+            to={anchorFor(battle, frame.projectile.toId)}
           />
         )}
 
         {frame?.impact && (
           <ImpactBurst
             element={frame.impact.element}
-            at={screenPoint(anchorFor(battle.enemies, frame.impact.combatantId))}
+            at={anchorFor(battle, frame.impact.combatantId)}
           />
         )}
 
@@ -389,7 +418,7 @@ export function Battle({
             targetName={battle.enemies.find((e) => e.id === frame.catchTargetId)?.name ??
               ctx.packFaced.find((e) => e.id === frame.catchTargetId)?.name ??
               "It"}
-            at={screenPoint(anchorFor(battle.enemies, frame.catchTargetId))}
+            at={anchorFor(battle, frame.catchTargetId)}
           />
         )}
       </section>
@@ -526,15 +555,24 @@ const PACK_LAYOUT: Record<number, Array<{ x: number; y: number }>> = {
   3: [{ x: 87, y: 32 }, { x: 70, y: 43 }, { x: 52, y: 54 }],
 };
 
-function anchorFor(enemies: Combatant[], combatantId: string | null) {
-  const index = enemies.findIndex((e) => e.id === combatantId);
-  if (index < 0) return PLAYER_ANCHOR;
-  const layout = PACK_LAYOUT[Math.min(3, enemies.length)] ?? PACK_LAYOUT[1];
-  return layout[index] ?? layout[layout.length - 1];
-}
+/**
+ * Where a combatant stands, as a share of the arena.
+ *
+ * Both sides now have several creatures out, so this has to resolve YOUR creatures too —
+ * it used to answer "not an enemy" with a single fixed player anchor, which would drop
+ * every impact and damage number onto the same spot however many were on the field.
+ */
+function anchorFor(battle: BattleState, combatantId: string | null) {
+  const enemy = battle.enemies.findIndex((e) => e.id === combatantId);
+  if (enemy >= 0) {
+    const layout = PACK_LAYOUT[Math.min(3, battle.enemies.length)] ?? PACK_LAYOUT[1];
+    return layout[enemy] ?? layout[layout.length - 1];
+  }
 
-function screenPoint(anchor: { x: number; y: number }) {
-  return { x: window.innerWidth * (anchor.x / 100), y: window.innerHeight * anchor.y * 0.0046 };
+  const slot = battle.field.findIndex((i) => battle.team[i]?.id === combatantId);
+  if (slot >= 0) return allySpot(battle.field.length, slot);
+
+  return PLAYER_ANCHOR;
 }
 
 /** Which spell is in flight, read off the machine's context. */

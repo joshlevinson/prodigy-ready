@@ -129,16 +129,47 @@ export function spellFor(key: string): Spell {
  * brings. This is what makes team composition matter — your elemental coverage IS your
  * roster, which is what makes catching things mechanically meaningful.
  */
-export function spellbookFor(teamElements: readonly Element[]): Spell[] {
-  const unique = [...new Set(teamElements)];
-  const elemental = unique.flatMap((e) =>
-    SPELLS.filter((s) => s.element === e).sort((a, b) => a.focusCost - b.focusCost),
+/**
+ * When a creature learns each move.
+ *
+ * A level-1 creature has three things it can do, which is the right number for a first
+ * fight — the same reasoning that gates packs behind level 5. Brace is a tactic worth
+ * having only once fights last long enough to need it, and the heavy attack arrives late
+ * because holding Focus back for it is a decision, and a decision needs something to weigh
+ * against.
+ */
+export const MOVE_UNLOCKS = { bolt: 1, guard: 3, surge: 8 } as const;
+
+/**
+ * What ONE creature can do — its element, and how far it has come.
+ *
+ * This used to take the whole team's elements at once, so a team of three offered every
+ * element's moves no matter which creature was fighting; an ember creature could cast
+ * Ooze Bolt because something on the bench was ooze. That made the elemental matchup
+ * unloseable and the team itself irrelevant to what you could do.
+ *
+ * Reading it off the creature that is acting is what gives switching a point: you send in
+ * the frost one BECAUSE the enemy burns.
+ */
+export function spellbookFor(creature: { element: Element; level: number }): Spell[] {
+  const elemental = SPELLS.filter((s) => s.element === creature.element).sort(
+    (a, b) => a.focusCost - b.focusCost,
   );
-  // SNARE must be here. It is gated at the battle layer by enemy health (availableSpells
-  // hides it until the target is weak enough), but leaving it out of the book entirely
-  // made the Snare button unrenderable and the whole collection loop dead — with every
-  // unit test still green, because they called chooseSpell("snare") directly.
-  return [STRIKE, ...elemental, GUARD, SNARE];
+  const bolt = elemental.find((s) => s.kind === "elemental");
+  const surge = elemental.find((s) => s.kind === "heavy");
+
+  const book: Spell[] = [STRIKE];
+  if (bolt && creature.level >= MOVE_UNLOCKS.bolt) book.push(bolt);
+  if (surge && creature.level >= MOVE_UNLOCKS.surge) book.push(surge);
+  if (creature.level >= MOVE_UNLOCKS.guard) book.push(GUARD);
+
+  // SNARE must be here, and is never gated by level. It is gated at the battle layer by
+  // enemy health (availableSpells hides it until the target is weak enough); leaving it out
+  // of the book entirely made the Catch button unrenderable and the whole collection loop
+  // dead — with every unit test still green, because they called chooseSpell("snare")
+  // directly.
+  book.push(SNARE);
+  return book;
 }
 
 export function canAfford(spell: Spell, focus: number): boolean {

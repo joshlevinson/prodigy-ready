@@ -122,7 +122,7 @@ describe("elements make the choice matter", () => {
 
 describe("focus economy", () => {
   it("always leaves a legal move — Strike costs nothing", () => {
-    const book = spellbookFor(["ember"]);
+    const book = spellbookFor({ element: "ember", level: 20 });
     const broke = { ...newBattle([mob()], foe("frost")), focus: 0 };
     const options = availableSpells(broke, book);
 
@@ -251,7 +251,7 @@ describe("catching", () => {
     // it and the button never rendered. Unit tests passed anyway because they bypassed
     // the spellbook and called chooseSpell("snare") directly. Always reach for the thing
     // the UI actually reaches for.
-    const book = spellbookFor(["ember"]);
+    const book = spellbookFor({ element: "ember", level: 20 });
     expect(book.map((s) => s.key)).toContain("snare");
 
     const healthy = { ...newBattle([mob()], foe("frost", { hp: 200, maxHp: 200 })), focus: 9 };
@@ -292,7 +292,7 @@ describe("team", () => {
   });
 
   it("builds a spellbook from the team's elements", () => {
-    const book = spellbookFor(["ember", "storm"]);
+    const book = spellbookFor({ element: "ember", level: 20 });
     const keys = book.map((s) => s.key);
     expect(keys).toContain("ember-bolt");
     expect(keys).toContain("storm-surge");

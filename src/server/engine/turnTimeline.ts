@@ -244,7 +244,10 @@ export function turnTimeline(
         // up, travel, land. It used to be a single small shake on our creature, which
         // read as "something happened" rather than "it attacked me".
         const attacker = shown.enemies.find((e) => e.id === ev.sourceId) ?? shown.enemies[0];
-        const defender = shown.team[shown.activeIndex];
+        // Each enemy picks its own defender now, so the hit has to land on the creature the
+        // engine actually struck — not on whoever happens to be taking the turn.
+        const defenderIndex = shown.team.findIndex((c) => c.id === ev.targetId);
+        const defender = shown.team[defenderIndex] ?? shown.team[shown.activeIndex];
 
         push("announce-enemy", BEAT.announceEnemy, {
           banner: { text: `${attacker.name} strikes back`, tone: "enemy" },
@@ -265,8 +268,8 @@ export function turnTimeline(
         // Only OUR health moves here.
         shown = {
           ...shown,
-          team: shown.team.map((c, i) =>
-            i === shown.activeIndex ? { ...c, hp: Math.max(0, c.hp - ev.damage) } : c,
+          team: shown.team.map((c) =>
+            c.id === defender.id ? { ...c, hp: Math.max(0, c.hp - ev.damage) } : c,
           ),
         };
 

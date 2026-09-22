@@ -14,6 +14,20 @@ import { elementImpactFrames, elementProjectile, IMPACT_FRAME_COUNT } from "@/co
 import { ELEMENT_META, type Element } from "@/content/elements";
 
 /**
+ * A point in the arena, as a percentage of its width and height.
+ *
+ * Everything here used to take viewport pixels while the creatures were positioned with
+ * percentages of the arena — two coordinate systems for the same scene, reconciled by a
+ * magic 0.0046 in the caller. The effects landed nowhere near the creatures that threw
+ * them. Percentages are what the sprites use, so percentages are what these use.
+ */
+export interface ArenaPoint {
+  x: number;
+  y: number;
+}
+
+
+/**
  * A projectile crossing the screen from caster to target.
  *
  * The effect depends on PRIMITIVE coordinates, not on the point objects.
@@ -28,17 +42,27 @@ export function Projectile({
   to,
 }: {
   element: Element;
-  from: { x: number; y: number };
-  to: { x: number; y: number };
+  from: ArenaPoint;
+  to: ArenaPoint;
 }) {
   const [at, setAt] = useState(from);
   const toX = to.x;
   const toY = to.y;
 
   useEffect(() => {
-    // One frame at the origin, then hand the rest to the CSS transition.
-    const raf = requestAnimationFrame(() => setAt({ x: toX, y: toY }));
-    return () => cancelAnimationFrame(raf);
+    // TWO frames, not one. A single requestAnimationFrame runs BEFORE the browser paints,
+    // so the origin never reaches the screen: React commits the destination in the same
+    // paint and the transition has nothing to animate from. The shot simply appears at the
+    // target, which is indistinguishable from not being drawn at all. The outer frame lets
+    // the origin paint; the inner one then moves it.
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setAt({ x: toX, y: toY }));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
   }, [toX, toY]);
 
   const travellingLeft = toX < from.x;
@@ -52,8 +76,8 @@ export function Projectile({
       aria-hidden
       className="pointer-events-none absolute z-30"
       style={{
-        left: at.x,
-        top: at.y,
+        left: `${at.x}%`,
+        top: `${at.y}%`,
         transform: `translate(-50%, -50%) scaleX(${travellingLeft ? -1 : 1})`,
         transition: "left 340ms cubic-bezier(0.4, 0, 0.9, 0.6), top 340ms ease-in",
         filter: `drop-shadow(0 0 12px ${ELEMENT_META[element].color})`,
@@ -70,7 +94,7 @@ export function ImpactBurst({
   onDone,
 }: {
   element: Element;
-  at: { x: number; y: number };
+  at: ArenaPoint;
   size?: number;
   onDone?: () => void;
 }) {
@@ -95,7 +119,7 @@ export function ImpactBurst({
       height={size}
       aria-hidden
       className="impact-burst pointer-events-none absolute z-40"
-      style={{ left: at.x, top: at.y }}
+      style={{ left: `${at.x}%`, top: `${at.y}%` }}
     />
   );
 }
@@ -104,7 +128,7 @@ export interface FloatingDamage {
   /** Unique per instance so React keeps each float mounted for its full animation. */
   id: number;
   amount: number;
-  at: { x: number; y: number };
+  at: ArenaPoint;
   effectiveness: "strong" | "neutral" | "weak";
 }
 
@@ -132,7 +156,7 @@ export function DamageNumber({
   effectiveness,
 }: {
   amount: number;
-  at: { x: number; y: number };
+  at: ArenaPoint;
   effectiveness: "strong" | "neutral" | "weak";
 }) {
   const style = {
@@ -144,7 +168,7 @@ export function DamageNumber({
   return (
     <div
       className="damage-float pointer-events-none absolute z-50 flex flex-col items-center"
-      style={{ left: at.x, top: at.y }}
+      style={{ left: `${at.x}%`, top: `${at.y}%` }}
     >
       <span
         className="font-black tabular-nums"
