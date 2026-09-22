@@ -37,6 +37,11 @@ export interface Species {
   baseAttack: number;
   /** Higher is rarer. Drives encounter tables and catch difficulty. */
   rarity: 1 | 2 | 3;
+  /**
+   * What the creature is FOR. A support creature hits softly and mends the whole party,
+   * which is the first reason to build a team around something other than raw damage.
+   */
+  role: "attacker" | "support";
   stages: Stage[];
   blurb: string;
 }
@@ -47,6 +52,7 @@ const STARTERS: Species[] = [
     key: "cinderpup",
     element: "ember",
     kind: "starter",
+    role: "attacker",
     facing: "both",
     baseHp: 34,
     baseAttack: 7,
@@ -63,6 +69,7 @@ const STARTERS: Species[] = [
     key: "frostkit",
     element: "frost",
     kind: "starter",
+    role: "attacker",
     facing: "both",
     baseHp: 36,
     baseAttack: 6,
@@ -79,6 +86,7 @@ const STARTERS: Species[] = [
     key: "mireling",
     element: "ooze",
     kind: "starter",
+    role: "attacker",
     facing: "both",
     baseHp: 40,
     baseAttack: 5,
@@ -108,6 +116,30 @@ const STARTERS: Species[] = [
  * Note storm and bone have no starter line: the only route to those elements is catching
  * one. That's a third of the type chart gated behind collecting, which is deliberate.
  */
+/**
+ * Creatures that mend rather than maim.
+ *
+ * Chosen for things that are actually true about them — a newt regrows a severed limb, a
+ * jellyfish can revert to its juvenile form — because the creature facts are the one place
+ * this game gets to be quietly educational without ever looking like a lesson.
+ *
+ * Spread across the zones on purpose: a healer he can never reach is a mechanic he never
+ * meets, so there is one in reach early and more as the island opens up.
+ */
+export const SUPPORT_KEYS = new Set(["newt", "jelly", "nautilus", "groundsloth", "slothbeast"]);
+
+/**
+ * Support creatures trade damage for mending; this is the trade, in one number.
+ *
+ * Started at 0.6, which made a healer strictly worse: 66% wins against 84% for an
+ * all-attacker team at 60% accuracy. At 0.75 it lands at 79% — still a trade, no longer a
+ * trap. Note that a SINGLE battle understates a healer, because in one fight you rarely
+ * die; you simply need to out-damage. Mending is meant to pay off across a run, where
+ * damage carries between nodes, and that is not yet measurable — see the note in
+ * scripts/simulate-battle.ts.
+ */
+export const SUPPORT_ATTACK_FACTOR = 0.75;
+
 const WILD: Array<[string, Element, number, number, 1 | 2 | 3, string]> = [
   // ember — hot-blooded hunters, dinosaurs, desert and savanna
   ["trex", "ember", 62, 14, 3, "The one everybody draws first. Earns it."],
@@ -186,8 +218,11 @@ const WILD_SPECIES: Species[] = WILD.map(([key, element, baseHp, baseAttack, rar
   kind: "wild" as const,
   facing: "left" as const,
   baseHp,
-  baseAttack,
+  baseAttack: SUPPORT_KEYS.has(key)
+    ? Math.max(1, Math.round(baseAttack * SUPPORT_ATTACK_FACTOR))
+    : baseAttack,
   rarity,
+  role: SUPPORT_KEYS.has(key) ? ("support" as const) : ("attacker" as const),
   blurb,
   // One stage today. Evolution art for wild species is planned; when it lands it is added
   // here and everything downstream already handles it.

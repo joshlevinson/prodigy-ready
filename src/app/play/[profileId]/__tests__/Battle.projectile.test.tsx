@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Battle } from "../Battle";
 import { setBattleRng } from "@/server/engine/flow/battleMachine";
 import type { Combatant } from "@/server/engine/battle";
+import { allySpot } from "@/components/battle/AllyRow";
+import { PACK_LAYOUT_FOR_TEST } from "../Battle";
 
 /**
  * Seeing the shot.
@@ -122,21 +124,34 @@ describe("the player's shot", () => {
     // Both sides throw things, so the player's is picked out by its element: the team is
     // ember, the enemy is frost.
     const mine = (await castEmberBolt(true)).filter((s) => s.src.includes("ember_shot"));
-    const first = mine[0];
     const last = mine[mine.length - 1];
 
-    // PLAYER_ANCHOR and the single-enemy slot of PACK_LAYOUT, which is what the sprites use.
-    expect(first.left, "the shot did not start at the player").toBe("24%");
-    expect(first.top).toBe("62%");
-    expect(last.left, "the shot did not arrive at the enemy").toBe("74%");
-    expect(last.top).toBe("42%");
+    // Read off the layouts the sprites themselves use, so moving a creature on screen
+    // cannot silently leave the projectiles behind.
+    const me = allySpot(1, 0);
+    const them = PACK_LAYOUT_FOR_TEST[1][0];
+
+    // Asserted as "was drawn there", not "was drawn there FIRST": the origin frame lasts
+    // one paint, and pinning the sampler to catch that exact frame made this fail whenever
+    // the suite ran slowly enough to shift the microtask ordering.
+    expect(
+      mine.some((s) => s.left === `${me.x}%` && s.top === `${me.y}%`),
+      "the shot was never drawn at the player",
+    ).toBe(true);
+    expect(last.left, "the shot did not arrive at the enemy").toBe(`${them.x}%`);
+    expect(last.top).toBe(`${them.y}%`);
   });
 
   it("sends the enemy's shot back the other way", async () => {
     const theirs = (await castEmberBolt(true)).filter((s) => s.src.includes("frost_shot"));
     expect(theirs.length, "the enemy never threw anything").toBeGreaterThan(0);
-    expect(theirs[0].left, "the enemy's shot did not start at the enemy").toBe("74%");
-    expect(theirs[theirs.length - 1].left, "it did not reach the player").toBe("24%");
+    expect(
+      theirs.some((s) => s.left === `${PACK_LAYOUT_FOR_TEST[1][0].x}%`),
+      "the enemy's shot was never drawn at the enemy",
+    ).toBe(true);
+    expect(theirs[theirs.length - 1].left, "it did not reach the player").toBe(
+      `${allySpot(1, 0).x}%`,
+    );
   });
 
   it("actually travels — it does not sit at one point", async () => {

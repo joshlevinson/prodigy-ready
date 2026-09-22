@@ -143,12 +143,14 @@ describe("a battle that is a node on a run", () => {
 });
 
 describe("answering the same question twice", () => {
-  it("does not hang when the retry repeats the first choice", async () => {
-    // A first miss hands control back with the SAME question still on screen. A struggling
-    // reader re-picking the same option is an ordinary thing to do — and it used to freeze
-    // the battle, because the in-flight guard keyed on (state, item, choice) and so could
-    // not tell the retry apart from the attempt it had already sent. The fight never ended,
-    // so the run node was never cleared.
+  it("does not hang when the retry comes straight after a miss", async () => {
+    // A first miss hands control back with the SAME question still on screen, and the
+    // retry used to freeze the battle: the in-flight guard keyed on (state, item, choice)
+    // and could not tell a retry apart from the attempt it had already sent. The fight
+    // never ended, so the run node was never cleared.
+    //
+    // The retry picks a DIFFERENT option now, because the one he missed with is struck out
+    // and refused — which is the behaviour hint.test.ts pins down.
     render(
       <Battle profileId="p" zone={zone} team={[mob()]} enemies={[foe({ hp: 500 })]} runNodeId="n0-0" />,
     );
@@ -157,7 +159,7 @@ describe("answering the same question twice", () => {
     const graded = () => calls.filter((c) => c.url === "/api/answer").length;
     expect(graded()).toBe(1);
 
-    fireEvent.click(await screen.findByRole("button", { name: /1\s*a/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /2\s*b/i }));
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
 
     expect(graded(), "the retry was never sent — the battle is stuck").toBe(2);
@@ -168,7 +170,7 @@ describe("answering the same question twice", () => {
       <Battle profileId="p" zone={zone} team={[mob()]} enemies={[foe({ hp: 500 })]} runNodeId="n0-0" />,
     );
     await fightOnce(false);
-    fireEvent.click(await screen.findByRole("button", { name: /1\s*a/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /2\s*b/i }));
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
 
     // Something must be on screen to act on: another question, or the end of the fight.

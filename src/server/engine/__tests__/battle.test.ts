@@ -291,12 +291,30 @@ describe("team", () => {
     expect(cur.outcome).toBe("lost");
   });
 
-  it("builds a spellbook from the team's elements", () => {
-    const book = spellbookFor({ element: "ember", level: 20 });
-    const keys = book.map((s) => s.key);
+  it("builds a spellbook from the acting creature alone", () => {
+    // Was "from the team's elements", which let an ember creature cast Ooze Bolt because
+    // something on the BENCH was ooze. That made the elemental matchup unloseable.
+    const keys = spellbookFor({ element: "ember", level: 20 }).map((s) => s.key);
     expect(keys).toContain("ember-bolt");
-    expect(keys).toContain("storm-surge");
+    expect(keys).toContain("ember-surge");
     expect(keys).not.toContain("frost-bolt");
+    expect(keys).not.toContain("storm-surge");
+  });
+
+  it("hands out moves as a creature grows", () => {
+    const at = (level: number) =>
+      spellbookFor({ element: "ember", level }).map((s) => s.key);
+
+    // Three things to do in a first fight; the rest arrive as fights get long enough
+    // to need them.
+    expect(at(1)).toEqual(["strike", "ember-bolt", "guard", "snare"]);
+    expect(at(1), "the heavy hit is the thing worth growing into").not.toContain("ember-surge");
+    expect(at(8)).toContain("ember-surge");
+  });
+
+  it("never gates catching behind a level", () => {
+    // The collection loop is the whole game; a level-1 creature must be able to try.
+    expect(spellbookFor({ element: "ooze", level: 1 }).map((s) => s.key)).toContain("snare");
   });
 });
 

@@ -246,7 +246,9 @@ describe("running the machine for real", () => {
 
     const snap = actor.getSnapshot();
     expect(snap.value).toBe("asking");
-    expect(snap.context.eliminated).toBe(3);
+    // What gets struck out is the option he PICKED, not the item's authored hint — see
+    // flow/__tests__/hint.test.ts for why.
+    expect(snap.context.eliminated).toBe(1);
     expect(snap.context.teach).toBeTruthy();
     expect(snap.context.battle.team[0].hp).toBe(40); // untouched
   });
@@ -258,7 +260,7 @@ describe("running the machine for real", () => {
     actor.send({ type: "ANSWER", choiceIndex: 1, now: 6000 });
     actor.send({ type: "ANSWER_GRADED", result: graded(false) });
 
-    actor.send({ type: "ANSWER", choiceIndex: 3, now: 7000 }); // the struck-through one
+    actor.send({ type: "ANSWER", choiceIndex: 1, now: 7000 }); // the struck-through one
     expect(actor.getSnapshot().value).toBe("asking");
   });
 

@@ -13,6 +13,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import Link from "next/link";
 import { NodeMap, type RouteArt } from "@/components/run/NodeMap";
+import { SignStop, type SignOutcome } from "@/components/run/SignStop";
+import type { PresentedEncounter } from "@/content/itemSchema";
 import { NODE_META } from "@/content/nodes";
 import type { RunView } from "@/server/repo/runs";
 
@@ -36,6 +38,10 @@ export function RunScreen({
   const [run, setRun] = useState(initialRun);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  /** A Sign in progress: the scene, then what came of it. */
+  const [sign, setSign] = useState<PresentedEncounter | null>(null);
+  const [signOutcome, setSignOutcome] = useState<SignOutcome | null>(null);
+  const [seenSigns, setSeenSigns] = useState<string[]>([]);
 
   const call = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -75,12 +81,49 @@ export function RunScreen({
     }
 
     if (node.kind === "encounter") {
-      // Reading encounters are the next thing to build; for now it reads as a quiet stop.
-      setMessage("The path is quiet here.");
-      const { run: done } = await call({ action: "complete" });
-      setRun(done);
+      setBusy(true);
+      const res = await fetch("/api/encounter", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ profileId, zoneKey: zone.key, excludeItemIds: seenSigns }),
+      });
+      const { encounter } = await res.json();
+      setBusy(false);
+
+      if (!encounter) {
+        // Nothing left in the bank to read. Better a quiet stop than a stuck route.
+        setMessage("The path is quiet here.");
+        const { run: done } = await call({ action: "complete" });
+        setRun(done);
+        return;
+      }
+
+      setSignOutcome(null);
+      setSign(encounter);
       return;
     }
+  }
+
+  async function chooseAction(actionIndex: number) {
+    if (!sign) return;
+    setBusy(true);
+    const res = await fetch("/api/encounter", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ profileId, itemId: sign.itemId, actionIndex }),
+    });
+    const { outcome } = await res.json();
+    setBusy(false);
+    if (outcome) setSignOutcome(outcome);
+  }
+
+  /** The stop is over: bank it and go back to the map. */
+  async function leaveSign() {
+    if (sign) setSeenSigns((prev) => [...prev, sign.itemId]);
+    setSign(null);
+    setSignOutcome(null);
+    const { run: done } = await call({ action: "complete" });
+    setRun(done);
   }
 
   async function rest(choice: { kind: "heal" } | { kind: "train"; creatureId: string }) {
@@ -102,6 +145,22 @@ export function RunScreen({
   const finished = run.status === "won";
 
   const hurt = team.filter((m) => (run.teamHp[m.id] ?? m.maxHp) < m.maxHp);
+
+  // A Sign takes over the screen. The map is still there underneath, but reading is the
+  // only thing being asked for, so nothing else competes for attention.
+  if (sign) {
+    return (
+      <main className="mx-auto max-w-5xl px-4 py-8">
+        <SignStop
+          encounter={sign}
+          outcome={signOutcome}
+          busy={busy}
+          onChoose={chooseAction}
+          onLeave={leaveSign}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">

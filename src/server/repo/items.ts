@@ -22,11 +22,14 @@ export interface LoadedItem {
  */
 export async function candidatesFor(
   profileId: string,
-  opts: { passageId?: string | null; domains?: string[] } = {},
+  opts: { passageId?: string | null; domains?: string[]; type?: string } = {},
 ): Promise<Candidate[]> {
   const rows = await prisma.item.findMany({
     where: {
       status: "approved",
+      // Encounters live in the same table but are not questions — they have actions and
+      // outcomes, not a key. Serving one to a battle would throw in `present()`.
+      type: opts.type ?? "mcq4",
       // A dungeon fight draws only from its passage; an overworld fight draws only from
       // short items, never a passage question ripped out of its context.
       passageId: opts.passageId ?? null,

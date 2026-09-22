@@ -42,50 +42,60 @@ beforeEach(() => {
 
 const switcher = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name},`) });
 
-describe("choosing who fights", () => {
+describe("the bench", () => {
   const team = () => [mob("Ash"), mob("Bram"), mob("Cinder")];
 
-  // Against one enemy only one creature is fielded, so the other two are on the bench and
-  // the team bar is how they come on. See Battle.field.test.tsx for the matched field.
+  // Against one enemy only one creature is fielded; the other two wait on the bench.
+  // The field shows who is fighting, the bench shows who is waiting, and nobody appears
+  // in both — which is what stopped a swapped-out creature from being swapped back in.
+  const benched = (name: string) =>
+    screen.getByRole("button", { name: new RegExp(`^${name},`) });
 
-  it("shows the whole team, not just the one deployed", () => {
+  it("lists the creatures that are not out", () => {
     show(team(), [foe("e1")]);
-    for (const name of ["Ash", "Bram", "Cinder"]) {
-      expect(switcher(name), `${name} is missing from the battle screen`).toBeDefined();
-    }
+    expect(benched("Bram")).toBeDefined();
+    expect(benched("Cinder")).toBeDefined();
   });
 
-  it("marks who is out", () => {
+  it("does not also list the creature that is fighting", () => {
     show(team(), [foe("e1")]);
-    expect(switcher("Ash").getAttribute("aria-pressed")).toBe("true");
-    expect(switcher("Bram").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^Ash,/ })).toBeNull();
+    expect(screen.getByLabelText("Ash is acting")).toBeDefined();
   });
 
-  it("sends out a different creature when picked", () => {
+  it("brings a benched creature on when picked", () => {
     show(team(), [foe("e1")]);
-    fireEvent.click(switcher("Bram"));
+    fireEvent.click(benched("Cinder"));
 
-    expect(switcher("Bram").getAttribute("aria-pressed")).toBe("true");
-    expect(switcher("Ash").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByLabelText("Cinder is acting"), "Cinder never took the field").toBeDefined();
   });
 
-  it("puts the newly sent creature in the arena", () => {
+  it("puts the creature that came off onto the bench", () => {
+    // The reported bug: after swapping, the one that left could not be recalled.
     show(team(), [foe("e1")]);
-    fireEvent.click(switcher("Bram"));
-    expect(screen.getByLabelText("Bram is acting"), "Bram never took the field").toBeDefined();
+    fireEvent.click(benched("Cinder"));
+
+    expect(benched("Ash"), "Ash could not be recalled").toBeDefined();
+    fireEvent.click(benched("Ash"));
+    expect(screen.getByLabelText("Ash is acting")).toBeDefined();
   });
 
   it("will not send out a creature that has fainted", () => {
     show([mob("Ash"), mob("Bram", { hp: 0 })], [foe("e1")]);
-    const bram = switcher("Bram");
+    const bram = benched("Bram");
     expect((bram as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(bram);
-    expect(switcher("Ash").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText("Ash is acting")).toBeDefined();
   });
 
-  it("does not offer a switcher for a team of one", () => {
+  it("disappears when the whole team is on the field", () => {
+    show(team(), [foe("e1"), foe("e2"), foe("e3")]);
+    expect(screen.queryByText("Bench"), "a full field has no bench").toBeNull();
+  });
+
+  it("disappears for a team of one", () => {
     show([mob("Ash")], [foe("e1")]);
-    expect(screen.queryByRole("button", { name: /^Ash,/ })).toBeNull();
+    expect(screen.queryByText("Bench")).toBeNull();
   });
 });
 

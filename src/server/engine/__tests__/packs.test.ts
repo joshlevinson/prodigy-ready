@@ -52,16 +52,27 @@ describe("pack composition", () => {
   });
 
   it("makes bigger packs longer rather than spikier", () => {
-    // The design that measured well: total damage per turn barely moves, so a pack never
-    // bursts you down — but total health rises, so the fight lasts and there is more to
-    // decide. Scaling damage up with size instead produced a trio that killed a
+    // The design that measured well: total damage per turn rises only gently, so a pack
+    // never bursts you down — but total health rises, so the fight lasts and there is more
+    // to decide. Scaling damage up with size instead produced a trio that killed a
     // struggling reader more than half the time.
+    //
+    // The bound on total damage USED to be 1.5x a lone enemy, because a pack's whole output
+    // landed on the single creature you had out. The field is matched now, so what a
+    // creature actually absorbs is the per-defender figure below, and the total is allowed
+    // to climb past that old ceiling.
     const dmg = (n: 1 | 2 | 3) => n * PACK_ATTACK_SCALE[n];
+    const perDefender = (n: 1 | 2 | 3) => PACK_ATTACK_SCALE[n];
     const hp = (n: 1 | 2 | 3) => n * PACK_HP_SCALE[n];
 
     expect(dmg(2)).toBeGreaterThanOrEqual(dmg(1));
     expect(dmg(3)).toBeGreaterThanOrEqual(dmg(2));
-    expect(dmg(3)).toBeLessThan(1.5); // never close to three times a lone enemy
+    expect(dmg(3)).toBeLessThan(2); // still nowhere near three times a lone enemy
+
+    // What any one of your creatures has to survive never goes UP with the pack size —
+    // this is the property that makes being outnumbered fair rather than merely survivable.
+    expect(perDefender(2)).toBeLessThanOrEqual(perDefender(1));
+    expect(perDefender(3)).toBeLessThanOrEqual(perDefender(2));
 
     expect(hp(2)).toBeGreaterThan(hp(1));
     expect(hp(3)).toBeGreaterThan(hp(2));

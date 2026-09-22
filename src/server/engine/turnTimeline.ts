@@ -24,7 +24,10 @@ import type { Spell } from "@/content/spells";
 import type { BattleState, TurnEvent } from "./battle";
 
 export type BannerTone = "player" | "enemy" | "callout";
-export type Effectiveness = "strong" | "neutral" | "weak";
+/** How hard a hit landed. A heal is not a hit, so it is not one of these. */
+export type HitEffectiveness = "strong" | "neutral" | "weak";
+/** What a floating number over a creature can mean. */
+export type Effectiveness = HitEffectiveness | "heal";
 export type CatchStage = "drawing" | "held" | "shake1" | "shake2" | "shake3" | "caught" | "escaped";
 
 export interface DamageSpawn {
@@ -62,7 +65,7 @@ export interface TurnFrame {
   /** Sound to fire as this frame begins. */
   sound:
     | { kind: "cast"; element: Element | null }
-    | { kind: "impact"; effectiveness: Effectiveness }
+    | { kind: "impact"; effectiveness: HitEffectiveness }
     | { kind: "hurt" }
     | { kind: "snare" }
     | { kind: "thump" }
@@ -120,6 +123,8 @@ export function turnTimeline(
   after: BattleState,
   events: readonly TurnEvent[],
   spell: Spell | null,
+  /** Shown when the turn was an item rather than a move. */
+  itemName?: string,
 ): TurnFrame[] {
   const frames: TurnFrame[] = [];
   let shown = before;
@@ -200,6 +205,61 @@ export function turnTimeline(
           banner: { text: `${spell?.name ?? "The spell"} fizzled`, tone: "enemy" },
         });
         break;
+
+      case "party-healed": {
+        const mender = shown.team[shown.activeIndex];
+        push("announce-heal", BEAT.announce, {
+          banner: { text: `${mender.name} mends the party`, tone: "player" },
+          sound: { kind: "cast", element: null },
+        });
+
+        shown = {
+          ...shown,
+          team: shown.team.map((c) => {
+            const got = ev.amounts.find((a) => a.combatantId === c.id);
+            return got ? { ...c, hp: Math.min(c.maxHp, c.hp + got.amount) } : c;
+          }),
+        };
+
+        push("heal-lands", BEAT.strike, {
+          spawns: ev.amounts.map((a) => ({
+            amount: a.amount,
+            side: "player" as const,
+            effectiveness: "heal" as const,
+            combatantId: a.combatantId,
+          })),
+          sound: { kind: "thump" },
+        });
+        push("hold", BEAT.hold);
+        break;
+      }
+
+      case "item-used": {
+        push("announce-item", BEAT.announce, {
+          banner: { text: `${itemName ?? "An item"} used`, tone: "player" },
+          sound: { kind: "cast", element: null },
+        });
+
+        shown = {
+          ...shown,
+          team: shown.team.map((c) => {
+            const got = ev.amounts.find((a) => a.combatantId === c.id);
+            return got ? { ...c, hp: Math.min(c.maxHp, c.hp + got.amount) } : c;
+          }),
+        };
+
+        push("item-lands", BEAT.strike, {
+          spawns: ev.amounts.map((a) => ({
+            amount: a.amount,
+            side: "player" as const,
+            effectiveness: "heal" as const,
+            combatantId: a.combatantId,
+          })),
+          sound: { kind: "thump" },
+        });
+        push("hold", BEAT.hold);
+        break;
+      }
 
       case "guard-raised":
         push("guard", BEAT.announce, {

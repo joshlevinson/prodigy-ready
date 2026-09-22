@@ -14,17 +14,21 @@
  */
 
 import {
+  active,
   newBattle, chooseSpell, resolveAnswer, availableSpells, canSnare, setTarget,
   livingEnemies, requireTarget, ENEMY_HP_SCALE, ENEMY_ATTACK_SCALE, PACK_HP_SCALE,
-  PACK_ATTACK_SCALE, rollPackSize,
+  PACK_ATTACK_SCALE, rollPackSize, switchTo,
   type BattleState, type Combatant,
 } from "../src/server/engine/battle";
-import { spellbookFor, type Spell } from "../src/content/spells";
+import { bookFor, type Spell } from "../src/content/spells";
 import { effectiveness, type Element } from "../src/content/elements";
 import { SPECIES, speciesFor, statsAtLevel } from "../src/content/creatures";
 import { makeRng } from "./simulate";
 
 export type Policy = "naive" | "banker";
+
+/** How hurt the side must be before a simulated player spends a turn mending. */
+const HEAL_THRESHOLD = 0.55;
 
 /** Naive spends everything immediately; banker saves for an elementally-strong heavy hit. */
 function pickSpell(state: BattleState, book: Spell[], policy: Policy): Spell {
@@ -36,7 +40,17 @@ function pickSpell(state: BattleState, book: Spell[], policy: Policy): Spell {
     return s.power * mult;
   };
 
-  const attacks = options.filter((s) => s.kind !== "guard");
+  const attacks = options.filter((s) => s.kind !== "guard" && s.kind !== "heal");
+
+  // Mend when the side is hurt enough to be worth a turn. Without this the simulator would
+  // measure a game in which the healer never heals, which is the wrong game.
+  const heal = options.find((s) => s.kind === "heal");
+  if (heal) {
+    const hurt = state.team.filter((c) => c.hp > 0);
+    const health =
+      hurt.reduce((sum, c) => sum + c.hp, 0) / Math.max(1, hurt.reduce((s2, c) => s2 + c.maxHp, 0));
+    if (health < HEAL_THRESHOLD) return heal;
+  }
 
   if (policy === "banker") {
     // Hold for a strong heavy hit if one exists in the book and is nearly affordable.
@@ -118,6 +132,21 @@ export function simulateFight(opts: {
       .sort((a, b) => a.e.hp - b.e.hp)[0];
     if (weakest) state = setTarget(state, weakest.i);
 
+    // Hand the turn to whoever answers this target best. Every creature now brings only
+    // its OWN element's moves, so who acts decides what can be cast — modelling a player
+    // who never switches would measure a game nobody plays.
+    const quarry = requireTarget(state);
+    const best = state.field
+      .filter((i) => (state.team[i]?.hp ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          effectiveness(state.team[b].element as Element, quarry.element as Element) -
+          effectiveness(state.team[a].element as Element, quarry.element as Element),
+      )[0];
+    if (best !== undefined && best !== state.activeIndex) state = switchTo(state, best);
+
+    // Each creature brings its own moves, so the book is read off whoever is acting.
+    const book = bookFor(active(state));
     const spell = pickSpell(state, book, policy);
     const attacks = availableSpells(state, book).filter(
       (s) => s.kind !== "guard" && s.kind !== "snare",
@@ -196,19 +225,34 @@ if (process.argv[1]?.endsWith("simulate-battle.ts")) {
     // than three-against-one, so the handicap the pack scaling used to carry has to come
     // off — and by how much is a question only these rows answer.
     ["matched 1v1, struggling (60%)", {
-      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      teamKeys: ["cinderpup", "toad", "crab"], enemyKeys: midFoes, level: 10,
       accuracy: 0.6, policy: "naive", packSize: 1,
     }],
     ["matched 2v2, struggling (60%)", {
-      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      teamKeys: ["cinderpup", "toad", "crab"], enemyKeys: midFoes, level: 10,
       accuracy: 0.6, policy: "naive", packSize: 2,
     }],
     ["matched 3v3, struggling (60%)", {
-      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      teamKeys: ["cinderpup", "toad", "crab"], enemyKeys: midFoes, level: 10,
       accuracy: 0.6, policy: "naive", packSize: 3,
     }],
     ["matched 3v3, typical (77%)", {
-      teamKeys: ["cinderpup", "toad", "newt"], enemyKeys: midFoes, level: 10,
+      teamKeys: ["cinderpup", "toad", "crab"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.77, policy: "naive", packSize: 3,
+    }],
+    // A healer on the team. Mending is the strongest balance lever in the game — it adds
+    // effective health without adding damage — so it gets measured, not assumed.
+    //
+    // CAVEAT worth keeping in mind when reading these two rows: a single battle understates
+    // a healer. Across one fight you rarely die, you just need to out-damage; mending is
+    // meant to earn its place over a RUN, where damage carries from node to node. Until
+    // there is a run simulator, treat "not a trap" as the bar here rather than "wins".
+    ["matched 3v3 WITH a healer, struggling (60%)", {
+      teamKeys: ["cinderpup", "newt", "toad"], enemyKeys: midFoes, level: 10,
+      accuracy: 0.6, policy: "naive", packSize: 3,
+    }],
+    ["matched 3v3 WITH a healer, typical (77%)", {
+      teamKeys: ["cinderpup", "newt", "toad"], enemyKeys: midFoes, level: 10,
       accuracy: 0.77, policy: "naive", packSize: 3,
     }],
     ["level 1, one starter, common foes, 77% accuracy", {
@@ -249,7 +293,9 @@ if (process.argv[1]?.endsWith("simulate-battle.ts")) {
     );
   }
   console.log(
-    "\ntargets: median 6-12 questions; stranded ~0%;" +
-      "\n  the row that matters is the 60%-accuracy struggling reader — he must still win ~75%.",
+    "\ntargets: median 6-12 questions; stranded ~0%; a fight is mostly WINNABLE (>=90%)." +
+      "\n  Difficulty lives in the run, not the fight — health carries between nodes, so a" +
+      "\n  route is lost to attrition rather than to any single battle. See sim:run, which" +
+      "\n  is where the 55%/75% completion targets are asserted.",
   );
 }

@@ -68,10 +68,21 @@ const CATCH_MAX = 0.9;
  * already believes he is bad at reading; a game that confirms it is worse than no game.
  * At 0.42 a struggling reader still wins ~73% and a typical one ~90%.
  *
- * Verified by scripts/simulate-battle.ts — change these and re-run it.
+ * THEN RUNS WERE MEASURED END TO END AND 0.42 TURNED OUT TO BE UNSURVIVABLE. A route is
+ * about six fights with damage carrying between them, so a 73% fight compounds to a 5%
+ * run — and the health arithmetic never closed regardless of skill: a fight cost 0.46 of
+ * the team's health while a whole route handed back 0.28. Attack came down to 0.24, which
+ * makes a single fight mostly winnable (>=96%) and moves the difficulty to attrition across
+ * the route, where the plan always said it should live.
+ *
+ * So the number to read these against is no longer a fight's win rate. It is
+ * `npm run sim:run`: 58% of runs completed at 60% accuracy, 76% at 77%.
+ *
+ * Verified by scripts/simulate-battle.ts AND scripts/simulate-run.ts — change these and
+ * re-run both.
  */
-export const ENEMY_HP_SCALE = 2.8;
-export const ENEMY_ATTACK_SCALE = 0.42;
+export const ENEMY_HP_SCALE = 2.65;
+export const ENEMY_ATTACK_SCALE = 0.24;
 
 /**
  * Pack sizes, and what being in a pack costs each member.
@@ -121,15 +132,20 @@ const PACK_TABLE: ReadonlyArray<{
  * shortens the fight without softening it:
  *
  *   matched     questions   60% reader   77% reader
- *   1v1              10         91%          --
- *   2v2              13         88%          --
- *   3v3              15         77%         91%
+ *   1v1              11         91%          --
+ *   2v2              12         84%          --
+ *   3v3              13         75%         89%
  *
  * Monotonic by pack size, and the reader we tune against still takes a trio three times in
  * four. Do not change these without a `npm run sim:battle` run that says why.
+ *
+ * Re-measured again when moves became per-creature and level-gated: the heavy attack
+ * leaving a level-1 book cost the struggling reader four points (76% -> 72%), which
+ * ENEMY_HP_SCALE coming down to 2.65 pays back. Gating a nuke behind level 8 is right;
+ * making him fight the same enemies without it is not.
  */
 export const PACK_HP_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.58, 3: 0.44 };
-export const PACK_ATTACK_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.60, 3: 0.46 };
+export const PACK_ATTACK_SCALE: Record<1 | 2 | 3, number> = { 1: 1, 2: 0.66, 3: 0.52 };
 
 export function packWeightsFor(level: number) {
   return (PACK_TABLE.find((row) => level >= row.minLevel) ?? PACK_TABLE[PACK_TABLE.length - 1])
@@ -214,6 +230,12 @@ export type TurnEvent =
   | { type: "spell-fizzled"; spellKey: string }
   | { type: "hint-offered" }
   | { type: "guard-raised" }
+  | { type: "party-healed"; amounts: Array<{ combatantId: string; amount: number }> }
+  | {
+      type: "item-used";
+      itemKey: string;
+      amounts: Array<{ combatantId: string; amount: number }>;
+    }
   | { type: "enemy-hit"; damage: number; blocked: boolean; sourceId: string; targetId: string }
   | { type: "creature-fainted"; combatantId: string }
   | { type: "swapped-in"; combatantId: string }
@@ -507,6 +529,32 @@ export function resolveAnswer(state: BattleState, input: AnswerInput): TurnResul
     return { state: next, events, creditWeight: afterHint ? AFTER_HINT_WEIGHT : 1 };
   }
 
+  if (spell.kind === "heal") {
+    // Everyone still standing. Mending deliberately does NOT revive: bringing the fallen
+    // back is a bigger promise than one turn should buy, and it would make losing a
+    // creature cost nothing at all.
+    const share = spell.heal ?? 0;
+    const amounts: Array<{ combatantId: string; amount: number }> = [];
+
+    next.team = next.team.map((c) => {
+      if (c.hp <= 0 || c.hp >= c.maxHp) return c;
+      const amount = Math.min(c.maxHp - c.hp, Math.max(1, Math.round(c.maxHp * share)));
+      amounts.push({ combatantId: c.id, amount });
+      return { ...c, hp: c.hp + amount };
+    });
+
+    events.push({ type: "party-healed", amounts });
+    packAttacks(next, events);
+    finish(next, events);
+
+    const rotatedHeal = next.outcome === null ? advanceLead(next) : next;
+    return {
+      state: rotatedHeal,
+      events,
+      creditWeight: afterHint ? AFTER_HINT_WEIGHT : 1,
+    };
+  }
+
   if (spell.kind === "snare") {
     const quarry = next.enemies[next.targetIndex];
     const chance = catchChance(quarry, state.streak);
@@ -646,4 +694,58 @@ function finish(state: BattleState, events: TurnEvent[]) {
 
 export function isOver(state: BattleState): boolean {
   return state.phase === "over";
+}
+
+// ---- satchel -------------------------------------------------------------------------------
+
+/**
+ * Spend an item.
+ *
+ * A turn, not a free action: the pack still swings afterwards. It asks no question, which
+ * is deliberate — when a run has gone badly and the reading has gone badly with it, this is
+ * the one way forward that does not require getting another answer right. Scarcity is what
+ * keeps that from being a way to stop reading altogether.
+ *
+ * Like mending, it does not revive; a fallen creature stays down.
+ */
+export function useItem(
+  state: BattleState,
+  item: { key: string; heal: number; target: "one" | "party" },
+  targetCreatureId?: string,
+): TurnResult {
+  const next: BattleState = {
+    ...state,
+    team: [...state.team],
+    enemies: state.enemies.map((e) => ({ ...e })),
+  };
+  const events: TurnEvent[] = [];
+
+  // A single-target item goes to whoever is named, else to the creature that needs it most
+  // — never to someone already at full health, which would waste the turn silently.
+  const eligible = next.team.filter((c) => c.hp > 0 && c.hp < c.maxHp);
+  const chosen =
+    item.target === "party"
+      ? eligible
+      : eligible
+          .filter((c) => (targetCreatureId ? c.id === targetCreatureId : true))
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)
+          .slice(0, 1);
+
+  const amounts: Array<{ combatantId: string; amount: number }> = [];
+  const healing = new Map(chosen.map((c) => [c.id, true]));
+
+  next.team = next.team.map((c) => {
+    if (!healing.has(c.id)) return c;
+    const amount = Math.min(c.maxHp - c.hp, Math.max(1, Math.round(c.maxHp * item.heal)));
+    amounts.push({ combatantId: c.id, amount });
+    return { ...c, hp: c.hp + amount };
+  });
+
+  events.push({ type: "item-used", itemKey: item.key, amounts });
+
+  packAttacks(next, events);
+  finish(next, events);
+
+  const rotated = next.outcome === null ? advanceLead(next) : next;
+  return { state: rotated, events, creditWeight: 0 };
 }

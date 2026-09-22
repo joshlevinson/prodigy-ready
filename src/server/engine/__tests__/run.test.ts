@@ -55,11 +55,15 @@ describe("every generated map is traversable", () => {
 });
 
 describe("a run is the right length", () => {
-  it("takes 7-9 nodes to walk, so it fits a sitting", () => {
+  it("takes 6-8 nodes to walk, so it fits a sitting", () => {
+    // Shortened from 7-9 once runs were measured end to end. A route held 8.8 fights at
+    // ~11 questions each — about 96 questions, against a one-sitting target of 40-60 — and
+    // the health arithmetic did not close either. See scripts/simulate-run.test.ts, which
+    // asserts the outcome this length exists to produce.
     for (const seed of SEEDS.slice(0, 100)) {
       const depth = longestPath(generateRun("foundations", seed));
-      expect(depth, `seed ${seed}`).toBeGreaterThanOrEqual(7);
-      expect(depth, `seed ${seed}`).toBeLessThanOrEqual(9);
+      expect(depth, `seed ${seed}`).toBeGreaterThanOrEqual(6);
+      expect(depth, `seed ${seed}`).toBeLessThanOrEqual(8);
     }
   });
 

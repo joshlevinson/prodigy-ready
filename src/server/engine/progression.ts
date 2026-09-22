@@ -88,3 +88,35 @@ export function evolutionAt(species: Species, previousLevel: number, newLevel: n
   }
   return reached;
 }
+
+/**
+ * What a creature that stayed on the bench still earns, as a share of a fighter's cut.
+ *
+ * Not zero. A benched creature that earns nothing falls behind, becomes too weak to field,
+ * and is then benched forever — a trap the player walks into by making a reasonable choice
+ * early, and one he cannot see closing. Forty percent keeps the bench usable while making
+ * it clearly worse than fighting.
+ */
+export const BENCH_XP_SHARE = 0.4;
+
+/**
+ * Split a battle's XP across the team by who actually fought.
+ *
+ * The total is preserved: what the bench gives up, the fighters take. Benching two of
+ * three does not shrink the pot, it concentrates it.
+ */
+export function xpSplit(
+  teamIds: readonly string[],
+  fought: readonly string[],
+  totalXp: number,
+): Record<string, number> {
+  if (teamIds.length === 0) return {};
+
+  const participated = new Set(fought);
+  const weight = (id: string) => (participated.has(id) ? 1 : BENCH_XP_SHARE);
+  const sum = teamIds.reduce((acc, id) => acc + weight(id), 0);
+
+  return Object.fromEntries(
+    teamIds.map((id) => [id, Math.max(1, Math.round((totalXp * weight(id)) / sum))]),
+  );
+}

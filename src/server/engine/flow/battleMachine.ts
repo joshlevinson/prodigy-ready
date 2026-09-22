@@ -23,7 +23,7 @@
 
 import { assign, setup, type ActorRefFrom } from "xstate";
 import {
-  canSwitchTo, chooseSpell, resolveAnswer, setTarget, switchTo, type BattleState,
+  canSwitchTo, chooseSpell, resolveAnswer, setTarget, switchTo, useItem, type BattleState,
 } from "../battle";
 import { turnTimeline, type TurnFrame } from "../turnTimeline";
 import { spellFor } from "@/content/spells";
@@ -65,6 +65,11 @@ export type BattleMachineEvent =
   | { type: "CHOOSE_SPELL"; spellKey: string }
   | { type: "SET_TARGET"; index: number }
   | { type: "SWITCH_TO"; index: number }
+  | {
+      type: "USE_ITEM";
+      item: { key: string; name: string; heal: number; target: "one" | "party" };
+      targetCreatureId?: string;
+    }
   | { type: "QUESTION_LOADED"; question: PresentedItem | null; now: number }
   | { type: "ANSWER"; choiceIndex: number; now: number }
   | { type: "ANSWER_GRADED"; result: GradedAnswer }
@@ -178,6 +183,25 @@ export const battleMachine = setup({
             battle: ({ context, event }) => switchTo(context.battle, event.index),
           }),
         },
+        /**
+         * Using an item resolves a whole turn on its own — no question is asked, which is
+         * the point of carrying one. It still costs the turn: the pack swings afterwards.
+         */
+        USE_ITEM: {
+          target: "animating",
+          actions: assign(({ context, event }) => {
+            const before = context.battle;
+            const turn = useItem(before, event.item, event.targetCreatureId);
+            const frames = turnTimeline(before, turn.state, turn.events, null, event.item.name);
+            return {
+              spellKey: null,
+              frames,
+              cursor: 0,
+              resolved: turn.state,
+              battle: frames[0]?.state ?? turn.state,
+            };
+          }),
+        },
         CHOOSE_SPELL: {
           guard: { type: "affordable", params: ({ event }) => ({ spellKey: event.spellKey }) },
           target: "loading",
@@ -235,7 +259,12 @@ export const battleMachine = setup({
               return {
                 battle: turn.state,
                 result: event.result,
-                eliminated: event.result.hintEliminates,
+                // Strike out what he ACTUALLY picked, not the distractor the item's author
+                // nominated. Using the authored `hintEliminates` left the answer he had
+                // just been told was wrong sitting on screen looking as good as the rest —
+                // and, because only the struck option is refused, he could pick it a second
+                // time and spend the retry on a choice already known to be wrong.
+                eliminated: context.chosenIndex ?? event.result.hintEliminates,
                 teach: event.result.teach,
                 // No speed bonus on a retry.
                 askedAt: Number.MAX_SAFE_INTEGER,

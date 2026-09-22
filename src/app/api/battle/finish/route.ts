@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { applyBattleOutcome } from "@/server/repo/progression";
+import { closeBattles } from "@/server/repo/battles";
 import type { Combatant } from "@/server/engine/battle";
 
 export async function POST(req: Request) {
@@ -23,7 +24,12 @@ export async function POST(req: Request) {
     teamHp: (body?.teamHp ?? {}) as Record<string, number>,
     zoneKey,
     bestStreak: Number(body?.bestStreak ?? 0),
+    fought: Array.isArray(body?.fought) ? (body.fought as string[]) : undefined,
   });
+
+  // A finished fight must never be resumable — otherwise a refresh after winning would
+  // drop the player back into the battle they just banked the rewards for.
+  await closeBattles(profileId, outcome as "won" | "lost" | "caught");
 
   return NextResponse.json({ result });
 }

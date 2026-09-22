@@ -85,6 +85,10 @@ export async function recordAnswer(input: AnswerInput): Promise<AnswerResult> {
   if (!item) throw new Error(`unknown item ${input.itemId}`);
 
   const payload = item.payload;
+  // Encounters are resolved by their own path — they have actions and outcomes, not a key.
+  if (payload.type !== "mcq4") {
+    throw new Error(`item ${input.itemId} is an ${payload.type}, not a question`);
+  }
   const correct = input.choiceIndex === payload.correctIndex;
   const now = new Date();
 

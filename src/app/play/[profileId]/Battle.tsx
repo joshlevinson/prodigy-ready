@@ -23,7 +23,8 @@ import {
 import { battleMachine } from "@/server/engine/flow/battleMachine";
 import type { GradedAnswer } from "@/server/engine/flow/types";
 import type { TurnFrame } from "@/server/engine/turnTimeline";
-import { spellbookFor, type Spell } from "@/content/spells";
+import { bookFor, type Spell } from "@/content/spells";
+import { consumableFor, type Satchel } from "@/content/consumables";
 import type { Element } from "@/content/elements";
 import { zoneBackground, type ZoneKey } from "@/content/assets";
 import { Sprite, ContactShadow } from "@/components/Sprite";
@@ -37,6 +38,7 @@ import { CatchSequence } from "@/components/battle/CatchSequence";
 import { FocusMeter, Nameplate, PlayerFigure } from "@/components/battle/Hud";
 import { TeamBar } from "@/components/battle/TeamBar";
 import { SpellPicker } from "@/components/battle/SpellPicker";
+import { SatchelTray } from "@/components/battle/SatchelTray";
 import { initAudio, isMuted, setMuted, sfx } from "@/lib/audio";
 import { getSpeed, initPacing, scale, setSpeed, type Speed } from "@/lib/pacing";
 
@@ -52,7 +54,7 @@ const PLAYER_ANCHOR = { x: 24, y: 62 };
 
 export function Battle({
   profileId, zone, team: initialTeam, enemies: initialEnemies, runNodeId = null, lure = false,
-  boss = false,
+  boss = false, satchel: initialSatchel = {}, resumed,
 }: {
   profileId: string;
   zone: ZoneView;
@@ -63,20 +65,33 @@ export function Battle({
   lure?: boolean;
   /** A boss fields the whole team, whatever the size of the pack it brought. */
   boss?: boolean;
+  /** What the player is carrying when the fight starts. */
+  satchel?: Satchel;
+  /** A fight already in progress, restored exactly as it stood. */
+  resumed?: BattleState;
 }) {
   const [snapshot, send] = useMachine(battleMachine, {
     input: {
-      battle: newBattle(initialTeam, initialEnemies, { boss }),
+      // A resumed fight is taken as-is: re-deriving it would re-roll the field and undo
+      // whatever had already happened in it.
+      battle: resumed ?? newBattle(initialTeam, initialEnemies, { boss }),
       speedScale: scale(1000) / 1000,
     },
   });
 
   const [floats, setFloats] = useState<FloatingDamage[]>([]);
   const [mute, setMute] = useState(false);
+  const [satchel, setSatchel] = useState<Satchel>(initialSatchel);
   const [speed, setSpeedState] = useState<Speed>("normal");
   const floatIdRef = useRef(0);
   /** Guards the async effects below against React's double-invoke in development. */
   const inFlightRef = useRef<string | null>(null);
+  /**
+   * Everyone who has stood on the field this battle, for the XP split. Accumulated rather
+   * than read at the end, because a creature that fainted and was replaced still fought —
+   * and would not be in the final field.
+   */
+  const foughtRef = useRef<Set<string>>(new Set());
 
 
 
@@ -121,6 +136,27 @@ export function Battle({
   }, []);
 
   const ctx = snapshot.context;
+  // Follows whoever is acting: each creature brings its own moves, so this changes as the
+  // turn passes down the field and as creatures are switched in.
+  const spellbook = bookFor(active(ctx.battle));
+
+  for (const c of fieldOf(ctx.battle)) foughtRef.current.add(c.id);
+
+  // Persist the fight between turns, so a refresh resumes it rather than rerolling the
+  // encounter — which used to heal the enemy and undo the team's damage.
+  const savedAtRef = useRef<number>(-1);
+  useEffect(() => {
+    if (!snapshot.matches("choosing")) return;
+    if (ctx.battle.outcome !== null) return;
+    if (savedAtRef.current === ctx.battle.turns) return;
+    savedAtRef.current = ctx.battle.turns;
+
+    void fetch("/api/battle/state", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ profileId, nodeId: runNodeId, state: ctx.battle }),
+    });
+  }, [snapshot, ctx.battle, profileId, runNodeId]);
 
   // ---- the ONLY place I/O happens -------------------------------------------------------
   // The machine is deliberately event-driven rather than using invoked actors, so that
@@ -187,6 +223,7 @@ export function Battle({
             caughtSpeciesKeys: ctx.battle.caughtSpeciesKeys, zoneKey: zone.key,
             teamHp: Object.fromEntries(ctx.battle.team.map((c) => [c.id, c.hp])),
             bestStreak: ctx.bestStreak,
+            fought: [...foughtRef.current],
           }),
         });
         const { result } = await res.json();
@@ -264,9 +301,6 @@ export function Battle({
 
   const battle = ctx.battle;
   const you = active(battle);
-  // Follows whoever is acting: each creature brings its own moves, so this changes as the
-  // turn passes down the field and as creatures are switched in.
-  const spellbook = spellbookFor(you);
   const quiet = snapshot.matches("asking");
   const question = ctx.question;
   const result = ctx.result;
@@ -307,7 +341,7 @@ export function Battle({
         className="relative h-[46vh] min-h-[330px]"
         onClick={snapshot.matches("animating") ? () => send({ type: "SKIP" }) : undefined}
       >
-        <div className="absolute left-4 top-4 z-20 flex flex-col gap-2">
+        <div className="absolute left-4 top-4 z-30 flex flex-col gap-2">
           <Nameplate
             name={you.name} level={you.level} element={you.element}
             hp={you.hp} maxHp={you.maxHp} versus={aim?.element}
@@ -315,7 +349,7 @@ export function Battle({
           <FocusMeter focus={battle.focus} />
           <TeamBar
             team={battle.team}
-            activeIndex={battle.activeIndex}
+            field={battle.field}
             canSwitch={snapshot.matches("choosing")}
             onSwitch={(index) => {
               sfx.select();
@@ -437,6 +471,30 @@ export function Battle({
               onPick={(spell: Spell) => {
                 sfx.select();
                 send({ type: "CHOOSE_SPELL", spellKey: spell.key });
+              }}
+            />
+          )}
+
+          {snapshot.matches("choosing") && (
+            <SatchelTray
+              satchel={satchel}
+              usable
+              onUse={(itemKey) => {
+                // Spent on the server first: the count is what keeps a satchel from being
+                // a way to never answer another question, so the page does not get to
+                // decide it still has one.
+                void (async () => {
+                  const res = await fetch("/api/satchel", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ profileId, itemKey }),
+                  });
+                  if (!res.ok) return;
+                  const { satchel: left } = await res.json();
+                  setSatchel(left);
+                  sfx.select();
+                  send({ type: "USE_ITEM", item: consumableFor(itemKey) });
+                })();
               }}
             />
           )}
@@ -684,3 +742,6 @@ function optionClass(a: {
   }
   return `${base} border-[var(--border)] bg-[var(--bg-raised)] hover:border-[var(--accent)]`;
 }
+
+/** Exposed so tests can assert effects land on the sprites rather than on hardcoded spots. */
+export const PACK_LAYOUT_FOR_TEST = PACK_LAYOUT;

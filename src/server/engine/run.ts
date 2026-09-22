@@ -32,8 +32,10 @@ export interface RunMap {
   bossId: string;
 }
 
-const MIN_COLUMNS = 6;
-const MAX_COLUMNS = 8;
+// Shorter than it was (6-8). A column is roughly two nodes, and every node that is a
+// fight is ~11 questions — see the budget note in content/nodes.ts.
+const MIN_COLUMNS = 5;
+const MAX_COLUMNS = 7;
 
 /** Mulberry32, same as the other harnesses, so runs are reproducible. */
 export function runRng(seed: number): () => number {

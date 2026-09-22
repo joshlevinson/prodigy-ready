@@ -22,6 +22,7 @@
     "content:fixtures": "tsx scripts/generate/import-fixtures.ts",
     "postinstall": "prisma generate",
     "sim:battle": "tsx scripts/simulate-battle.ts",
+    "sim:run": "tsx scripts/simulate-run.ts",
     "assets:effects": "tsx scripts/assets/extract-effects.ts",
     "assets:webp": "tsx scripts/assets/to-webp.ts",
     "assets:sprites": "tsx scripts/assets/cut-sprites.ts"

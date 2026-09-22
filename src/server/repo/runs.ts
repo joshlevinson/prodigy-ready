@@ -13,6 +13,8 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { generateRun, nodeById, type RunMap, type RunNode } from "../engine/run";
 import { REST_HEAL_FRACTION, cacheReward, restTrainXp } from "@/content/nodes";
+import { grantItem } from "./satchel";
+import { closeBattles } from "./battles";
 import { speciesFor, statsAtLevel } from "@/content/creatures";
 import { applyXp } from "../engine/progression";
 
@@ -117,6 +119,8 @@ export async function arriveAtZone(profileId: string, zoneKey: string): Promise<
 
 /** Start a run, abandoning any other that was still open. */
 export async function startRun(profileId: string, zoneKey: string): Promise<RunView> {
+  // A fight left open on the abandoned run must not follow the player into the new one.
+  await closeBattles(profileId);
   await prisma.run.updateMany({
     where: { profileId, status: "active" },
     data: { status: "left", endedAt: new Date() },
@@ -188,6 +192,7 @@ export async function completeNode(
  * for reaching the boss is forfeited.
  */
 export async function endRun(profileId: string, status: "lost" | "left"): Promise<void> {
+  await closeBattles(profileId);
   await prisma.run.updateMany({
     where: { profileId, status: "active" },
     data: { status, endedAt: new Date() },
@@ -267,6 +272,8 @@ export async function resolveCache(profileId: string) {
       data: { lure: run.lure || reward.lure },
     }),
   ]);
+
+  if (reward.itemKey) await grantItem(profileId, reward.itemKey);
 
   return reward;
 }

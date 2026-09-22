@@ -7,6 +7,7 @@
 
 import { PrismaClient } from "../../src/generated/prisma";
 import { STARTER_ITEMS } from "../../content/fixtures/starter";
+import { ENCOUNTER_FIXTURES } from "../../content/fixtures/encounters";
 import { bandToLogit } from "../../src/server/engine/bands";
 import { balancePositions } from "./checks";
 
@@ -66,7 +67,30 @@ async function main() {
     imported++;
   }
 
-  console.log(`replaced ${removed.count} fixture items with ${imported}`);
+  // Reading encounters. Same bank, different shape: a scene and actions rather than a
+  // question, so they are never position-balanced and never presented as an mcq4.
+  let encounters = 0;
+  for (const f of ENCOUNTER_FIXTURES) {
+    const skillId = idByCode.get(f.skillCode);
+    if (!skillId) {
+      missing.add(f.skillCode);
+      continue;
+    }
+    await prisma.item.create({
+      data: {
+        skillId,
+        type: "encounter",
+        payload: JSON.stringify(f.item),
+        difficulty: bandToLogit(f.band),
+        seedBand: f.band,
+        status: "approved",
+        source: "fixture",
+      },
+    });
+    encounters++;
+  }
+
+  console.log(`replaced ${removed.count} fixture items with ${imported} questions and ${encounters} encounters`);
   if (missing.size > 0) console.warn(`unknown skills: ${[...missing].join(", ")}`);
 }
 

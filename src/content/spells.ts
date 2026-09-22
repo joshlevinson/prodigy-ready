@@ -11,6 +11,7 @@
  */
 
 import { ELEMENT_META, type Element } from "./elements";
+import { speciesFor } from "./creatures";
 
 export const FOCUS_START = 2;
 export const FOCUS_MAX = 10;
@@ -19,7 +20,7 @@ export const FOCUS_ON_CORRECT = 2;
 export const FOCUS_ON_HINTED = 1;
 export const FOCUS_ON_MISS = 0;
 
-export type SpellKind = "strike" | "elemental" | "heavy" | "snare" | "guard";
+export type SpellKind = "strike" | "elemental" | "heavy" | "snare" | "guard" | "heal";
 
 export interface Spell {
   key: string;
@@ -30,6 +31,8 @@ export interface Spell {
   focusCost: number;
   /** Multiplier on the caster's attack stat. */
   power: number;
+  /** For healing moves: the share of each creature's maximum health restored. */
+  heal?: number;
   blurb: string;
 }
 
@@ -82,6 +85,28 @@ export const GUARD: Spell = {
 };
 
 /**
+ * Mending, which is what a support creature is for.
+ *
+ * It restores a share of each creature's MAXIMUM health, so it stays useful as the team
+ * grows instead of becoming a rounding error by level 20. It reaches the whole party
+ * rather than one creature, because a heal that saves one creature while two others are
+ * bleeding is a worse move than attacking, and a move nobody takes is not a mechanic.
+ *
+ * It does not revive. Bringing the fallen back is a bigger promise than a turn should buy,
+ * and it would make losing a creature cost nothing.
+ */
+export const MEND: Spell = {
+  key: "mend",
+  name: "Mend",
+  element: null,
+  kind: "heal",
+  focusCost: 2,
+  power: 0,
+  heal: 0.38,
+  blurb: "Restores health to everyone on your side.",
+};
+
+/**
  * Each element gets a cheap attack and an expensive one. The expensive one is the reason to
  * ever hold Focus back instead of spending every turn.
  */
@@ -113,6 +138,7 @@ export const SPELLS: Spell[] = [
   STRIKE,
   GUARD,
   SNARE,
+  MEND,
   ...(["ember", "frost", "ooze", "bone", "storm"] as Element[]).flatMap(elementalSpells),
 ];
 
@@ -132,13 +158,15 @@ export function spellFor(key: string): Spell {
 /**
  * When a creature learns each move.
  *
- * A level-1 creature has three things it can do, which is the right number for a first
- * fight — the same reasoning that gates packs behind level 5. Brace is a tactic worth
- * having only once fights last long enough to need it, and the heavy attack arrives late
- * because holding Focus back for it is a decision, and a decision needs something to weigh
- * against.
+ * The heavy attack arrives late, because holding Focus back for it is a decision and a
+ * decision needs something to weigh against.
+ *
+ * Brace is NOT gated, though the tidier design would gate it — a level-1 kit of three
+ * moves is the right size for a first fight. Measured, gating it to level 3 dropped the
+ * 60%-accuracy reader from 76% to 72% wins at level 1, because taking away the defensive
+ * option hits hardest exactly when he is most fragile. Tidiness lost.
  */
-export const MOVE_UNLOCKS = { bolt: 1, guard: 3, surge: 8 } as const;
+export const MOVE_UNLOCKS = { bolt: 1, guard: 1, surge: 8, mend: 1 } as const;
 
 /**
  * What ONE creature can do — its element, and how far it has come.
@@ -151,7 +179,11 @@ export const MOVE_UNLOCKS = { bolt: 1, guard: 3, surge: 8 } as const;
  * Reading it off the creature that is acting is what gives switching a point: you send in
  * the frost one BECAUSE the enemy burns.
  */
-export function spellbookFor(creature: { element: Element; level: number }): Spell[] {
+export function spellbookFor(creature: {
+  element: Element;
+  level: number;
+  role?: "attacker" | "support";
+}): Spell[] {
   const elemental = SPELLS.filter((s) => s.element === creature.element).sort(
     (a, b) => a.focusCost - b.focusCost,
   );
@@ -162,6 +194,7 @@ export function spellbookFor(creature: { element: Element; level: number }): Spe
   if (bolt && creature.level >= MOVE_UNLOCKS.bolt) book.push(bolt);
   if (surge && creature.level >= MOVE_UNLOCKS.surge) book.push(surge);
   if (creature.level >= MOVE_UNLOCKS.guard) book.push(GUARD);
+  if (creature.role === "support" && creature.level >= MOVE_UNLOCKS.mend) book.push(MEND);
 
   // SNARE must be here, and is never gated by level. It is gated at the battle layer by
   // enemy health (availableSpells hides it until the target is weak enough); leaving it out
@@ -179,4 +212,17 @@ export function canAfford(spell: Spell, focus: number): boolean {
 export function focusGain(correct: boolean, afterHint: boolean): number {
   if (!correct) return FOCUS_ON_MISS;
   return afterHint ? FOCUS_ON_HINTED : FOCUS_ON_CORRECT;
+}
+
+/** The book for a creature in a battle, whose role lives on its species. */
+export function bookFor(combatant: {
+  speciesKey: string;
+  element: Element;
+  level: number;
+}): Spell[] {
+  return spellbookFor({
+    element: combatant.element,
+    level: combatant.level,
+    role: speciesFor(combatant.speciesKey).role,
+  });
 }

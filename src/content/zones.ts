@@ -31,6 +31,14 @@ export interface ZoneDef {
    */
   backdrop: { blurPx: number; brightness: number; saturate: number };
   /**
+   * The creature the zone is built around, faced alone at the end of a run.
+   *
+   * A named, single opponent rather than a buffed random pack — which is what a Warden was
+   * until this existed: two ordinary creatures with a multiplier, indistinguishable from
+   * the fight two nodes earlier.
+   */
+  bossKey: string;
+  /**
    * Where the route art's ground plane lies, as fractions of image height: `far` just
    * below the horizon, `near` at the closest ground worth standing on. The route is laid
    * out inside this band so the stops sit ON the painting rather than floating over it,
@@ -47,6 +55,7 @@ const DEFAULT_BACKDROP = { blurPx: 3, brightness: 0.55, saturate: 0.8 };
 export const ZONES: ZoneDef[] = [
   {
     key: "foundations",
+    bossKey: "giantisopod",
     name: "The Shallows",
     blurb: "Where the ground is still solid and the words come apart cleanly.",
     domain: "foundations",
@@ -62,6 +71,7 @@ export const ZONES: ZoneDef[] = [
   },
   {
     key: "vocabulary",
+    bossKey: "rhino",
     name: "Thornwood",
     blurb: "Every thing in here has a name, and most of them bite.",
     domain: "vocab",
@@ -77,6 +87,7 @@ export const ZONES: ZoneDef[] = [
   },
   {
     key: "conventions",
+    bossKey: "arthropleura",
     name: "The Bone Yards",
     blurb: "Structures that held for a very long time. Some still do.",
     domain: "conventions",
@@ -92,6 +103,7 @@ export const ZONES: ZoneDef[] = [
   },
   {
     key: "literature",
+    bossKey: "titanoboa",
     name: "The Deepwood",
     blurb: "Nothing here says what it means the first time.",
     domain: "literature",
@@ -108,6 +120,7 @@ export const ZONES: ZoneDef[] = [
   },
   {
     key: "informational",
+    bossKey: "megalodon",
     name: "The Drowned Reach",
     blurb: "Facts, in the dark, a long way down.",
     domain: "informational",

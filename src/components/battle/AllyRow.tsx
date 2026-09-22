@@ -22,15 +22,15 @@ import type { TurnFrame } from "@/server/engine/turnTimeline";
  * shifted lower because the player's side sits nearer the viewer.
  */
 export const ALLY_LAYOUT: Record<number, Array<{ x: number; y: number; size: number }>> = {
-  1: [{ x: 24, y: 62, size: 185 }],
+  1: [{ x: 26, y: 64, size: 180 }],
   2: [
-    { x: 17, y: 56, size: 158 },
-    { x: 38, y: 68, size: 168 },
+    { x: 24, y: 58, size: 150 },
+    { x: 43, y: 70, size: 162 },
   ],
   3: [
-    { x: 13, y: 50, size: 132 },
-    { x: 28, y: 61, size: 146 },
-    { x: 45, y: 72, size: 156 },
+    { x: 22, y: 52, size: 124 },
+    { x: 35, y: 63, size: 138 },
+    { x: 50, y: 74, size: 150 },
   ],
 };
 

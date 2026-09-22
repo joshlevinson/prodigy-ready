@@ -96,6 +96,29 @@ export interface PassageRequestSpec {
 }
 
 export function buildPassagePrompt(spec: PassageRequestSpec): string {
+  /**
+   * Low bands need harder instructions, not the same ones said louder.
+   *
+   * Measured: informational passages at band 4 failed the readability gate five times out
+   * of five, while band 6 passed four times in five. Nonfiction about science or history is
+   * built from long words, and Gunning Fog — which counts them — is the index that fails.
+   * This is also the content the struggling reader needs MOST, so the answer cannot be to
+   * only write easy passages at hard levels.
+   */
+  const strict = spec.band <= 4
+    ? `
+
+THIS IS THE HARD PART OF THIS TASK. Band ${spec.band} is a very plain reading level:
+- Almost every word must be one or two syllables. Aim for no more than two or three words
+  of three-plus syllables in the WHOLE passage.
+- You may name one technical thing (a "geologist", a "satellite"). Name it once, explain it
+  in short words right there, then use a short nickname for it afterwards.
+- Replace every long word you can: "found out" not "discovered", "very big" not "enormous",
+  "job" not "occupation", "picked" not "selected", "so" not "therefore".
+- Keep sentences to about 12 words, but write whole sentences — not fragments.
+Write the passage, then reread it and replace any long word you let through.`
+    : "";
+
   return `Write one nonfiction passage of about ${spec.wordCount} words.
 
 Subject: ${spec.topic}
@@ -105,9 +128,14 @@ Requirements:
 - Genuinely interesting to a 13-year-old. Concrete details, real stakes, specific numbers and names.
 - Written at the stated reading level: short common words, controlled sentence length.
 - Do NOT write short choppy fragments to hit the reading level. Sentences should flow. (We measure with both Flesch-Kincaid and Gunning Fog, so choppy-but-dense text fails.)
+- Gunning Fog counts words of three or more syllables, and it is the index that fails most
+  often. Keep such words rare — well under one word in twenty. Prefer the short word every
+  time: "watch" over "monitor", "build up" over "accumulate", "warning" over "indication".
+  When a long word is genuinely the right one (a volcano does erupt), use it once and stay
+  with short words around it.
 - Self-contained: a reader with no background knowledge can follow it.
 - It must support inference questions — include detail that implies things it never states outright.
-- No moral, no lesson, no summary sentence telling the reader what to think.`;
+- No moral, no lesson, no summary sentence telling the reader what to think.${strict}`;
 }
 
 export const PASSAGE_QUESTION_SYSTEM = `${SYSTEM_PROMPT}

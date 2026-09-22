@@ -129,7 +129,7 @@ export interface FloatingDamage {
   id: number;
   amount: number;
   at: ArenaPoint;
-  effectiveness: "strong" | "neutral" | "weak";
+  effectiveness: "strong" | "neutral" | "weak" | "heal";
 }
 
 /**
@@ -157,12 +157,14 @@ export function DamageNumber({
 }: {
   amount: number;
   at: ArenaPoint;
-  effectiveness: "strong" | "neutral" | "weak";
+  effectiveness: "strong" | "neutral" | "weak" | "heal";
 }) {
   const style = {
     strong: { color: "#fbbf24", size: "2.6rem", label: "Super effective" },
     neutral: { color: "#f8fafc", size: "2rem", label: "" },
     weak: { color: "#94a3b8", size: "1.6rem", label: "Not very effective" },
+    // Green and prefixed, so a heal never reads as a hit at a glance.
+    heal: { color: "var(--good)", size: "2rem", label: "" },
   }[effectiveness];
 
   return (
@@ -178,7 +180,7 @@ export function DamageNumber({
           textShadow: "0 3px 10px rgba(0,0,0,0.9), 0 0 3px rgba(0,0,0,0.9)",
         }}
       >
-        {amount}
+        {effectiveness === "heal" ? `+${amount}` : amount}
       </span>
       {style.label && (
         <span

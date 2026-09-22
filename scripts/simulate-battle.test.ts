@@ -1,4 +1,17 @@
 import { describe, it, expect } from "vitest";
+
+/**
+ * NOTE ON WHAT THESE NUMBERS MEAN NOW.
+ *
+ * A single fight used to be the unit of difficulty, and this file asserted the struggling
+ * reader won ~75% of them. Once runs were measured end to end that turned out to be
+ * unsurvivable: six fights at 75% each, with damage carrying between them, finishes about
+ * 5% of runs. Enemy damage came down hard (ENEMY_ATTACK_SCALE 0.42 -> 0.24) and the
+ * challenge moved to attrition across a route.
+ *
+ * So a fight being near-unloseable on its own is now correct, and the real targets live in
+ * simulate-run.test.ts. What these still guard is fight LENGTH and the Focus economy.
+ */
 import { runBatch } from "./simulate-battle";
 import { SPECIES } from "../src/content/creatures";
 

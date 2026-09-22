@@ -8,7 +8,7 @@
 
 import { prisma } from "../db";
 import {
-  applyXp, catchRewards, consolationRewards, evolutionAt, rewardsFor,
+  applyXp, catchRewards, consolationRewards, evolutionAt, rewardsFor, xpSplit,
 } from "../engine/progression";
 import {
   ENEMY_ATTACK_SCALE, ENEMY_HP_SCALE, PACK_ATTACK_SCALE, PACK_HP_SCALE, rollPackSize,
@@ -41,6 +41,30 @@ export function toCombatant(row: {
     attack: stats.attack,
   };
 }
+
+/** How far above the team a Warden stands. It should feel like the end of something. */
+export const BOSS_LEVELS_ABOVE = 3;
+
+/**
+ * What makes one creature a match for a whole team.
+ *
+ * A Warden is faced alone while the player fields everyone, so it takes three health bars
+ * and only threatens one of them per turn — measured, an unmodified Warden was won 100% of
+ * the time in a 17-question slog, which is the worst kind of boss: no danger and no end.
+ *
+ * The dial is violently steep, because the player's advantage is structural rather than
+ * numeric: x1 wins 100%, x2.4 wins 16%, x3 wins none. It is set low on purpose, since the
+ * number that actually decides the fight is how much health is left on ARRIVAL — the same
+ * Warden is won 91% of the time from full and 20% at three-fifths health.
+ *
+ * So these were chosen through `npm run sim:run`, never in isolation. At x1.5 a real Warden
+ * cost ten points of run completion and pushed both readers under target; at x1.18 runs
+ * land at 67% for a struggling reader and 80% for a typical one. What makes it a Warden is
+ * mostly the three levels and the arrival condition, not the multiplier — it punishes a
+ * badly-walked route rather than standing as a wall.
+ */
+export const BOSS_ATTACK_MULTIPLIER = 1.18;
+export const BOSS_HP_MULTIPLIER = 1.1;
 
 /** Build a wild opponent. Species base stats are collectible power, not encounter difficulty. */
 export function toEnemy(
@@ -114,20 +138,49 @@ export async function getCollection(profileId: string) {
  * elements — which is the whole reason a three-creature team has something to think
  * about beyond "which element did I bring".
  */
+/**
+ * How strong an encounter should be, read off the creatures that will fight it.
+ *
+ * NOT the character's level. Those two numbers drift a long way apart — a character at
+ * level 5 was fielding creatures at level 12 — and the creatures are what actually deal and
+ * take the damage. Scaling to the character meant every fight was pitched at less than half
+ * the player's real strength, which is most of why battles stopped being losable.
+ */
+async function encounterLevel(profileId: string): Promise<number> {
+  const team = await prisma.caughtCreature.findMany({
+    where: { profileId, teamSlot: { not: null } },
+    select: { level: true },
+  });
+  if (team.length === 0) {
+    const character = await prisma.character.findUnique({ where: { profileId } });
+    return character?.level ?? 1;
+  }
+  const levels = team.map((c) => c.level).sort((a, b) => a - b);
+  return Math.max(1, levels[Math.floor(levels.length / 2)]);
+}
+
 export async function rollZoneEncounter(
   profileId: string,
   zoneKey: string,
   rng: () => number = Math.random,
+  kind: "battle" | "elite" | "boss" = "battle",
 ): Promise<Combatant[]> {
   const zone = zoneFor(zoneKey);
-  const character = await prisma.character.findUnique({ where: { profileId } });
-  const playerLevel = character?.level ?? 1;
+  const level = await encounterLevel(profileId);
 
-  const packSize = rollPackSize(playerLevel, rng);
+  // The Warden is one named creature, faced alone — the thing the zone is built around,
+  // not two ordinary spawns with a multiplier on them.
+  if (kind === "boss") {
+    const warden = toEnemy(zone.bossKey, level + BOSS_LEVELS_ABOVE, { packSize: 1, slot: 0 });
+    const maxHp = Math.round(warden.maxHp * BOSS_HP_MULTIPLIER);
+    return [{ ...warden, hp: maxHp, maxHp, attack: warden.attack * BOSS_ATTACK_MULTIPLIER }];
+  }
+
+  const packSize = rollPackSize(level, rng);
   return Array.from({ length: packSize }, (_, slot) => {
     const speciesKey = rollEncounter(zone, (k) => speciesFor(k).rarity, rng);
-    const level = Math.max(1, playerLevel + (rng() < 0.3 ? 1 : 0));
-    return toEnemy(speciesKey, level, { packSize, slot });
+    const at = Math.max(1, level + (rng() < 0.3 ? 1 : 0) + (kind === "elite" ? 1 : 0));
+    return toEnemy(speciesKey, at, { packSize, slot });
   });
 }
 
@@ -143,6 +196,12 @@ export interface BattleOutcomeInput {
   zoneKey: string;
   /** Best streak reached this fight, for the streak bounty. */
   bestStreak?: number;
+  /**
+   * Ids of the creatures that actually took the field. Omitted means "everyone", which
+   * keeps older callers — and any battle started before the field existed — behaving as
+   * they did.
+   */
+  fought?: string[];
 }
 
 export interface BattleOutcomeResult {
@@ -158,7 +217,7 @@ export interface BattleOutcomeResult {
 export async function applyBattleOutcome(
   input: BattleOutcomeInput,
 ): Promise<BattleOutcomeResult> {
-  const { profileId, outcome, enemies } = input;
+  const { profileId, outcome, enemies, fought } = input;
   const caughtKeys = input.caughtSpeciesKeys ?? [];
   let result: BattleOutcomeResult;
 
@@ -210,10 +269,11 @@ export async function applyBattleOutcome(
     });
 
     const evolved: BattleOutcomeResult["evolved"] = [];
-    const perCreatureXp = Math.max(1, Math.round(reward.xp / Math.max(1, team.length)));
+    // Who was on the field earns more. Everyone still earns something — see BENCH_XP_SHARE.
+    const share = xpSplit(team.map((c) => c.id), fought ?? team.map((c) => c.id), reward.xp);
 
     for (const c of team) {
-      const cp = applyXp(c.level, c.xp, perCreatureXp);
+      const cp = applyXp(c.level, c.xp, share[c.id] ?? 1);
       const species = speciesFor(c.speciesKey);
       const evolution = evolutionAt(species, c.level, cp.level);
 
