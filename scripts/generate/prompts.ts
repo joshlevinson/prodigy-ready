@@ -37,6 +37,13 @@ const BAND_DESCRIPTIONS: Record<number, string> = {
  */
 export const SYSTEM_PROMPT = `You write multiple-choice reading questions for a 13-year-old who reads below grade level.
 
+NEVER define the word you are about to ask about. "A donation from a company is called a
+'sponsorship'. What does 'sponsorship' mean?" is not a question — the sentence hands over
+the answer and the reader only has to copy it back. The sentence must IMPLY the meaning so
+the reader has to work it out: "The hikers were famished after walking all day." Defining
+one word and asking about a DIFFERENT one is fine, and is how root and affix items should
+work.
+
 FORMAT RULES — mechanical and absolute:
 1. "options" contains ONLY answer text. Never write "A.", "B)", "1." or any label. The interface adds those.
 2. "rationales" has exactly 4 entries, INDEX-ALIGNED with "options": rationales[0] explains options[0], rationales[1] explains options[1], and so on. Explaining the wrong option at the wrong index is the worst error you can make here — the student is shown an explanation for an answer they did not pick.
@@ -165,4 +172,69 @@ PASSAGE — "${title}"
 """
 ${passage}
 """`;
+}
+
+// ---- reading encounters -------------------------------------------------------------------
+
+/**
+ * Encounters are the hardest thing in this file to get right, because the failure mode is
+ * invisible to a model checking its own work: it writes a scene, writes three actions, and
+ * every one of them is defensible. What makes an encounter WORK is that the scene contains
+ * a specific detail which rules the others out — and a model left to itself writes mood
+ * instead of evidence.
+ *
+ * So the prompt is built around the evidence rather than the story: name the detail first,
+ * then write the scene that carries it.
+ */
+export const ENCOUNTER_SYSTEM = `You write short scenes for a reading game, played by a 13-year-old who reads below grade level.
+
+A scene is NOT a question. The player reads it and then decides what to DO. One action is
+right because of something the scene states plainly but never explains; the others are what
+someone who skimmed would do.
+
+The rules, all of which exist because breaking them makes the scene unsolvable or pointless:
+
+1. The scene must contain a CONCRETE DETAIL that decides the answer — a physical fact, a
+   number, something present or missing. "The snow is undisturbed for three metres." Not a
+   mood, not a feeling, not an atmosphere.
+2. The scene must NEVER state the conclusion. If it says "something is hiding above you",
+   there is nothing left to work out.
+3. Actions are things the player DOES: "look up", "cross at the ford", "leave quietly".
+   Never "the tracks stopped" and never "the correct choice".
+4. Wrong actions must be REASONABLE. They are what an inattentive reader would genuinely
+   try, not jokes. If a wrong action is obviously silly the scene tests nothing.
+5. Exactly one action is good.
+6. The reveal explains the evidence in one or two sentences — what the detail meant. It is
+   shown whatever the player picked, so it must teach rather than scold.
+7. No death, no gore, no permanent loss. Worst case is a scrape and some wasted time.
+8. 13-year-old appropriate and never babyish, whatever the reading level.`;
+
+export interface EncounterRequestSpec {
+  skill: SkillDef;
+  band: number;
+  topic: string;
+  /** Scenes already written, so the model does not produce five sets of animal tracks. */
+  avoidScenes: string[];
+}
+
+export function buildEncounterPrompt(spec: EncounterRequestSpec): string {
+  const avoid = spec.avoidScenes.length
+    ? `\n\nAlready written — do NOT write anything resembling these:\n${spec.avoidScenes
+        .map((s) => `- ${s.slice(0, 90)}`)
+        .join("\n")}`
+    : "";
+
+  return `Write one scene testing this reading skill: ${spec.skill.name} — ${spec.skill.blurb}
+
+Setting: somewhere on a journey through wild country. Loosely: ${spec.topic}
+Reading level: ${BAND_DESCRIPTIONS[spec.band] ?? BAND_DESCRIPTIONS[5]}
+
+Work in this order:
+1. Decide the concrete detail that gives the answer away to a careful reader.
+2. Write 3-5 sentences of scene that state that detail plainly, among other true details,
+   without ever drawing the conclusion.
+3. Write 2 or 3 actions. Exactly one follows from the detail. The others are what a reader
+   who missed it would reasonably do.
+4. Write what happens for each action, in one or two sentences.
+5. Write the reveal: what the detail meant.${avoid}`;
 }

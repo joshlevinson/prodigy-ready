@@ -5,7 +5,7 @@
  * answerable without reading it. The expensive blind-judge pass only sees what survives.
  */
 
-import type { Mcq4 } from "../../src/content/itemSchema";
+import type { Encounter, Mcq4 } from "../../src/content/itemSchema";
 
 export interface CheckFailure {
   code: string;
@@ -49,8 +49,137 @@ export function sanitizeItem(item: Mcq4): Mcq4 {
 /** "A. answer" / "B) answer" / "1. answer" — the interface supplies the label. */
 const OPTION_LABEL = /^\s*(?:[A-Da-d]\s*[.)\]:]|\d\s*[.)\]:])\s+/;
 
+/**
+ * The word an item asks about, and the sentence it gives you to work it out from.
+ *
+ * Nearly every vocabulary and decoding item has the same shape: a sentence, then a question
+ * quoting one word from it. That structure is the whole method — you work out the word from
+ * the context you were given — so it is also mechanically checkable.
+ */
+function contextAndTarget(stem: string): { context: string; targets: string[] } {
+  const trimmed = stem.trim();
+  // The question is the last sentence; everything before it is the context to reason from.
+  const split = trimmed.lastIndexOf(". ");
+  const context = split > 0 ? trimmed.slice(0, split + 1) : "";
+  const question = split > 0 ? trimmed.slice(split + 1) : trimmed;
+
+  // Quoted tokens in the QUESTION are what it is asking about.
+  const targets = [...question.matchAll(/['"‘’“”]([^'"‘’“”]{2,40})['"‘’“”]/g)]
+    .map((m) => m[1].trim())
+    .filter(Boolean);
+
+  return { context, targets };
+}
+
+/** Strip affix punctuation so "re-" matches "re" and "'they'" matches "they". */
+const bare = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+
 export function checkItem(item: Mcq4): CheckFailure[] {
   const failures: CheckFailure[] = [];
+
+  // --- the word asked about has to be in the sentence you were given -------------------
+  //
+  // Shipped item, caught by a thirteen-year-old and not by any of this:
+  //
+  //   "When search dogs smell something, they usually start by looking for it.
+  //    What does the prefix 're-' mean in 're-smell'?"
+  //
+  // `re-smell` is not a word, and — the part that is mechanically provable — it appears
+  // nowhere in the sentence. There is nothing in the context to reason from, so the item
+  // is unanswerable by the method it claims to be teaching. The judge read it as coherent
+  // because, sentence by sentence, it is.
+  {
+    const { context, targets } = contextAndTarget(item.stem);
+    if (context.length > 0) {
+      const haystack = bare(context);
+      // An affix of one or two letters is too short to look up honestly; the compound it is
+      // quoted in is what has to be present.
+      const lookups = targets.map(bare).filter((t) => t.length >= 3);
+
+      // A context that DEFINES something is doing its job even when the word asked about
+      // is new: `"Spect" means to look. Using that, what does "circumspect" mean?` supplies
+      // the rule and asks you to apply it. That is a good item, and an early version of
+      // this check rejected it.
+      //
+      // What makes the shipped `re-smell` item bad is that its sentence does neither — it
+      // does not contain the word and it does not explain the affix, so the context is
+      // decoration and there is nothing to reason from.
+      const defines = /\b(means?|meaning|comes from|refers to|stands for)\b/i.test(context);
+
+      // Only when the question asks about ONE word. Several quoted forms is a contrast
+      // item — "how does 'they're' differ from 'their'?" — which is comparing spellings
+      // rather than reading a word in context, and none of them need to be in the sentence.
+      if (!defines && lookups.length === 1 && !haystack.includes(lookups[0])) {
+        failures.push({
+          code: "target-not-in-context",
+          detail: `asks about "${targets[0]}", which never appears in the sentence it gives`,
+        });
+      }
+    }
+  }
+
+  // --- the sentence must not hand over the answer ---------------------------------------
+  //
+  //   "A college team's donation from a big company is called a 'sponsorship'.
+  //    What does 'sponsorship' mean here?"
+  //
+  // The sentence STATES the definition, so the question is a copying exercise: read the
+  // clause back and pick the option that matches. A context item is supposed to work the
+  // other way — the sentence implies the meaning and the reader infers it, which is the
+  // whole skill being taught.
+  //
+  // Note how narrow this is. Defining one word and asking about ANOTHER is the good
+  // version — `"Spect" means to look... what does "circumspect" mean?` supplies a rule and
+  // asks you to apply it. The fault is defining the very word you then ask about.
+  {
+    const { context, targets } = contextAndTarget(item.stem);
+    const asked = targets.map(bare).filter((t) => t.length >= 3);
+
+    if (context.length > 0 && asked.length === 1) {
+      const target = asked[0];
+      const quotedish = "['\"\u2018\u2019\u201c\u201d]?";
+      const defined = new RegExp(
+        // "...is called a 'sponsorship'" / "...are known as 'sponsorships'"
+        `(?:is|are)\\s+(?:called|known as|termed)\\s+(?:an?\\s+)?${quotedish}${target}` +
+          // "'sponsorship' means ..." / "'sponsorship' refers to ..."
+          `|${quotedish}${target}${quotedish}\\s+(?:means|refers to|is a term for|is the word for)`,
+        "i",
+      );
+      if (defined.test(context)) {
+        failures.push({
+          code: "definition-in-stem",
+          detail: `the sentence defines "${targets[0]}" and then asks what it means`,
+        });
+      }
+    }
+  }
+
+  // --- a root that "appears in" itself teaches nothing ---------------------------------
+  //
+  //   The root "gust" appears in "gustatory" and "gust". What does it most likely mean?
+  //
+  // Listing the target among its own examples is circular, and the reader who spots it
+  // learns that the question is broken rather than what the root means.
+  {
+    // Only within the CONTEXT. Quoting the same word in the sentence and again in the
+    // question is the ordinary shape of a vocabulary item — "...called a 'sponsorship'.
+    // What does 'sponsorship' mean here?" — and flagging that rejected sixty good items.
+    const { context: circularContext } = contextAndTarget(item.stem);
+    const quoted = [...circularContext.matchAll(/['"‘’“”]([^'"‘’“”]{2,40})['"‘’“”]/g)]
+      .map((m) => bare(m[1]))
+      .filter((w) => w.length >= 3);
+    const seen = new Set<string>();
+    for (const w of quoted) {
+      if (seen.has(w)) {
+        failures.push({
+          code: "circular-example",
+          detail: `quotes "${w}" as an example of itself`,
+        });
+        break;
+      }
+      seen.add(w);
+    }
+  }
 
   // --- defects seen from a small local model -------------------------------------------
   if (!item.stem.trim().endsWith("?")) {
@@ -206,4 +335,74 @@ export function positionHistogram(items: Mcq4[]): number[] {
   const counts = [0, 0, 0, 0];
   for (const it of items) counts[it.correctIndex]++;
   return counts;
+}
+
+// ---- reading encounters -------------------------------------------------------------------
+
+/** Words that mean the scene has drawn its own conclusion instead of leaving it to be found. */
+const CONCLUSION_TELLS = [
+  /\bwhich means\b/i,
+  /\bso it must\b/i,
+  /\bclearly\b/i,
+  /\bobviously\b/i,
+  /\byou realise\b/i,
+  /\byou realize\b/i,
+  /\bthis tells you\b/i,
+  /\bthe answer is\b/i,
+];
+
+/** An "action" that is really a statement about the world rather than something you do. */
+const NOT_AN_ACTION = /^(the|there|it|this|that|a|an)\s/i;
+
+/**
+ * Mechanical checks for a scene.
+ *
+ * The schema already guarantees exactly one good action and distinct labels. What these add
+ * is the part that makes a scene WORK: the evidence has to be left for the reader to find,
+ * the actions have to be things you do, and a wrong action has to be worth considering.
+ */
+export function checkEncounter(item: Encounter): CheckFailure[] {
+  const failures: CheckFailure[] = [];
+
+  for (const tell of CONCLUSION_TELLS) {
+    if (tell.test(item.scene)) {
+      failures.push({
+        code: "scene-concludes",
+        detail: `scene draws its own conclusion (${tell}), leaving nothing to work out`,
+      });
+      break;
+    }
+  }
+
+  item.actions.forEach((a, i) => {
+    if (NOT_AN_ACTION.test(a.label.trim())) {
+      failures.push({
+        code: "not-an-action",
+        detail: `action ${i} ("${a.label}") describes the world instead of doing something`,
+      });
+    }
+    if (/\b(correct|right|wrong|best|obviously)\b/i.test(a.label)) {
+      failures.push({
+        code: "action-gives-answer",
+        detail: `action ${i} labels itself`,
+      });
+    }
+  });
+
+  // A reveal that repeats the scene verbatim teaches nothing; it has to EXPLAIN the detail.
+  if (item.scene.toLowerCase().includes(item.reveal.toLowerCase().slice(0, 40))) {
+    failures.push({
+      code: "reveal-restates-scene",
+      detail: "reveal repeats the scene rather than explaining what the detail meant",
+    });
+  }
+
+  // NOT CHECKED HERE: whether the good action actually follows from the scene. The obvious
+  // mechanical version — does the good outcome share vocabulary with the scene — rejected
+  // four of the five hand-authored fixtures, because an outcome describes what happens NEXT
+  // and naturally introduces new words ("look up" -> "sixty feet above you, something is
+  // folded along a branch"). The link is semantic, and a check that throws away 80% of the
+  // known-good bank is worse than no check. That judgement belongs to the blind judge.
+
+  return failures;
 }

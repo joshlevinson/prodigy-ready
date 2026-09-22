@@ -140,6 +140,19 @@ export const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? "qwen3:4b";
  */
 export const OLLAMA_JUDGE_MODEL = process.env.OLLAMA_JUDGE_MODEL ?? "gemma4:latest";
 
+/**
+ * Scenes are written by a different model again, for the same reason judging is.
+ *
+ * qwen3:4b writes good multiple-choice items and hollow scenes: structurally valid, with
+ * two or three equally defensible actions and no evidence to choose between them. Its first
+ * output offered "follow the footprints" against "look for footprints near the bend" — both
+ * reasonable, neither implied. gemma4 on the same skill produced a foot-wide trough swept
+ * in the dust and an action that follows from it.
+ *
+ * gpt-oss:20b returned nothing usable at all.
+ */
+export const OLLAMA_SCENE_MODEL = process.env.OLLAMA_SCENE_MODEL ?? "gemma4:latest";
+
 /** How many requests to keep in flight. Local models queue, so more is not faster. */
 const OLLAMA_CONCURRENCY = Number(process.env.OLLAMA_CONCURRENCY ?? 3);
 
@@ -223,9 +236,16 @@ export function ollamaProvider(
   };
 }
 
-export function providerFor(name: string, role: "generate" | "judge" = "generate"): Provider {
+export function providerFor(
+  name: string,
+  role: "generate" | "judge" | "scene" = "generate",
+): Provider {
   if (name === "ollama") {
-    return ollamaProvider(role === "judge" ? OLLAMA_JUDGE_MODEL : OLLAMA_MODEL);
+    return ollamaProvider(
+      role === "judge" ? OLLAMA_JUDGE_MODEL
+        : role === "scene" ? OLLAMA_SCENE_MODEL
+          : OLLAMA_MODEL,
+    );
   }
   if (name === "anthropic") return anthropicProvider();
   throw new Error(`unknown provider "${name}" — use "ollama" or "anthropic"`);

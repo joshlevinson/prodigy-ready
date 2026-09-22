@@ -131,13 +131,11 @@ describe("the player's shot", () => {
     const me = allySpot(1, 0);
     const them = PACK_LAYOUT_FOR_TEST[1][0];
 
-    // Asserted as "was drawn there", not "was drawn there FIRST": the origin frame lasts
-    // one paint, and pinning the sampler to catch that exact frame made this fail whenever
-    // the suite ran slowly enough to shift the microtask ordering.
-    expect(
-      mine.some((s) => s.left === `${me.x}%` && s.top === `${me.y}%`),
-      "the shot was never drawn at the player",
-    ).toBe(true);
+    // Only the DESTINATION is asserted from inside a running fight. The origin is on
+    // screen for one paint, and sampling for it here was a race that lost about one run in
+    // four — that property is pinned in components/battle/__tests__/Projectile.test.tsx,
+    // where it can be observed directly instead of caught in flight.
+    expect(me.x).not.toBe(them.x);
     expect(last.left, "the shot did not arrive at the enemy").toBe(`${them.x}%`);
     expect(last.top).toBe(`${them.y}%`);
   });
@@ -145,10 +143,6 @@ describe("the player's shot", () => {
   it("sends the enemy's shot back the other way", async () => {
     const theirs = (await castEmberBolt(true)).filter((s) => s.src.includes("frost_shot"));
     expect(theirs.length, "the enemy never threw anything").toBeGreaterThan(0);
-    expect(
-      theirs.some((s) => s.left === `${PACK_LAYOUT_FOR_TEST[1][0].x}%`),
-      "the enemy's shot was never drawn at the enemy",
-    ).toBe(true);
     expect(theirs[theirs.length - 1].left, "it did not reach the player").toBe(
       `${allySpot(1, 0).x}%`,
     );
