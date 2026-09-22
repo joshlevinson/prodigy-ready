@@ -99,3 +99,59 @@ export async function currentTheta(profileId: string, skillId: string): Promise<
   });
   return row?.theta ?? SEED_THETA;
 }
+
+// ---- destructive operations ---------------------------------------------------------------
+
+/**
+ * What a reset does NOT throw away: the reading record.
+ *
+ * `Attempt`, `SkillState` and `ItemState` are the measurement of how he actually reads —
+ * weeks of it, and the only reason the adaptive engine serves him anything sensible. A
+ * parent resetting almost always means "start the adventure again", not "forget what we
+ * learned about my child", and wiping theta would drop him back to the band-4 default and
+ * quietly re-teach the game everything it already knew.
+ *
+ * Deleting the profile outright is the operation for "forget all of it", and it says so.
+ */
+export async function resetProgress(profileId: string): Promise<void> {
+  const profile = await prisma.profile.findUnique({ where: { id: profileId } });
+  if (!profile) throw new Error(`no profile ${profileId}`);
+
+  await prisma.$transaction([
+    prisma.caughtCreature.deleteMany({ where: { profileId } }),
+    prisma.run.deleteMany({ where: { profileId } }),
+    prisma.battle.deleteMany({ where: { profileId } }),
+    prisma.satchelItem.deleteMany({ where: { profileId } }),
+    prisma.bounty.deleteMany({ where: { profileId } }),
+    prisma.character.updateMany({
+      where: { profileId },
+      data: {
+        level: 1,
+        xp: 0,
+        gold: 0,
+        hp: 40,
+        maxHp: 40,
+        equipped: "",
+        unlockedZones: "foundations",
+        currentZoneId: null,
+      },
+    }),
+  ]);
+}
+
+/** Everything, including the reading record. There is no undo. */
+export async function deleteProfile(profileId: string): Promise<void> {
+  // Every child table cascades from Profile, so this is one statement and no orphans.
+  await prisma.profile.delete({ where: { id: profileId } });
+}
+
+/** How much would be lost, so the dashboard can say it before asking. */
+export async function profileFootprint(profileId: string) {
+  const [attempts, creatures, runs, firstAttempt] = await Promise.all([
+    prisma.attempt.count({ where: { profileId } }),
+    prisma.caughtCreature.count({ where: { profileId } }),
+    prisma.run.count({ where: { profileId } }),
+    prisma.attempt.findFirst({ where: { profileId }, orderBy: { createdAt: "asc" } }),
+  ]);
+  return { attempts, creatures, runs, since: firstAttempt?.createdAt ?? null };
+}

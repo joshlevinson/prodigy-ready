@@ -21,6 +21,7 @@
     "content:report": "tsx scripts/generate/report.ts",
     "content:rescan": "tsx scripts/generate/rescan.ts",
     "content:encounters": "tsx scripts/generate/generate-encounters.ts",
+    "content:validate-encounters": "tsx scripts/generate/validate-encounters.ts",
     "content:import-encounters": "tsx scripts/generate/import-encounters.ts",
     "content:fixtures": "tsx scripts/generate/import-fixtures.ts",
     "postinstall": "prisma generate",

@@ -226,3 +226,38 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .node-open { animation: none; }
 }
+
+/* ---- the opening ------------------------------------------------------------------- */
+
+/* Text arrives rather than appearing, which is what makes a beat feel like a beat. */
+@keyframes beat-in {
+  0%   { opacity: 0; transform: translateY(14px); filter: blur(3px); }
+  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+.beat-in { animation: beat-in 700ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+
+/* Ash, falling. Three drifting layers so it never reads as one repeating sheet. */
+@keyframes ashfall {
+  0%   { transform: translate3d(0, -12%, 0); }
+  100% { transform: translate3d(-4%, 108%, 0); }
+}
+.ashfall-layer {
+  position: absolute;
+  inset: -20% -10% -20% -10%;
+  background-repeat: repeat;
+  will-change: transform;
+}
+
+/* The mark the player picked, settling in when chosen. */
+@keyframes mark-pick {
+  0%   { transform: scale(0.85); }
+  55%  { transform: scale(1.09); }
+  100% { transform: scale(1); }
+}
+.mark-pick { animation: mark-pick 420ms ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .beat-in { animation: none; }
+  .ashfall-layer { animation: none !important; opacity: 0.25; }
+  .mark-pick { animation: none; }
+}

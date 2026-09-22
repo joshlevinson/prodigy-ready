@@ -30,6 +30,28 @@ import { PrismaClient } from "../../src/generated/prisma";
 
 const prisma = new PrismaClient();
 
+/**
+ * The skills a SCENE can actually test.
+ *
+ * Learned by reading all 58 of the first batch. Generating across every comprehension and
+ * inference skill produced a lot of items that were fine as scenes and wrong as content:
+ * `comp.text-structure` is about how a TEXT is organised and a scene is not a text, and
+ * `inf.idioms` produced sound little mysteries that contained no idiom at all. Those would
+ * have been served under the wrong skill and moved the wrong ability estimate.
+ *
+ * What remains is the set where "work it out from the evidence in front of you" IS the
+ * skill. Idioms and figurative language belong in a passage, not a scene.
+ */
+const SCENE_SKILLS = new Set([
+  "inf.conclusions",
+  "inf.motivation",
+  "inf.predict",
+  "comp.cause-effect",
+  "comp.key-details",
+  "comp.cite-evidence",
+  "comp.compare-contrast",
+]);
+
 const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -84,7 +106,7 @@ async function main() {
   const only = args.skills?.split(",").map((s) => s.trim());
 
   const skills: SkillDef[] = SKILLS.filter(
-    (s) => PASSAGE_DOMAINS.has(s.domain) && (!only || only.includes(s.code)),
+    (s) => SCENE_SKILLS.has(s.code) && (!only || only.includes(s.code)),
   );
   if (skills.length === 0) {
     console.error("No inference or comprehension skills matched. Check --skills.");

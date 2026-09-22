@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { profileReport } from "@/server/repo/dashboard";
+import { profileFootprint } from "@/server/repo/profiles";
+import { DangerZone } from "./DangerZone";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +14,9 @@ export default async function ParentReport({
   const { profileId } = await params;
   const report = await profileReport(profileId);
   if (!report) notFound();
+
+  // What a reset or a delete would actually cost, so the dashboard can say it plainly.
+  const footprint = await profileFootprint(profileId);
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-12">
@@ -105,7 +110,13 @@ export default async function ParentReport({
         </section>
       )}
 
-      <Link href="/parent" className="mt-10 inline-block text-sm text-[var(--text-dim)] underline">
+      <DangerZone
+        profileId={profileId}
+        displayName={report.displayName}
+        footprint={{ ...footprint, since: footprint.since?.toISOString() ?? null }}
+      />
+
+      <Link href="/parent" className="mt-10 block text-sm text-[var(--text-dim)] underline">
         Back
       </Link>
     </main>

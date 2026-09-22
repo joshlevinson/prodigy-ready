@@ -3,6 +3,25 @@
  *
  * These run first because they're free and they catch the flaws that make a question
  * answerable without reading it. The expensive blind-judge pass only sees what survives.
+ *
+ * WHAT BELONGS HERE, AND WHAT DOES NOT. Every check in this file decides a question of
+ * FACT: is the claimed root actually inside the word, does the target appear in the
+ * sentence, does the stem state the definition it then asks for, did the model narrate the
+ * prompt back. Those are provable, and a regex proves them.
+ *
+ * Questions of QUALITY do not belong here, and several attempts to force them in were
+ * measured and thrown out:
+ *
+ *   - "does the good action follow from the scene" (vocabulary overlap) rejected four of
+ *     the five hand-authored scenes
+ *   - "is the reveal grounded" (same idea) put the best fixture at 0.18 and the average
+ *     generated one at 0.27
+ *   - "is the context rich enough to infer from" (word count) could not be cut anywhere:
+ *     hand-authored contexts run 4-30 words and generated ones 4-61
+ *
+ * The pattern is consistent. Whether an item is any GOOD is a reading judgement, and the
+ * leverage for that is in the prompt and the judge, not in another regex here. Adding a
+ * check that throws away known-good content is worse than having no check.
  */
 
 import type { Encounter, Mcq4 } from "../../src/content/itemSchema";
@@ -114,6 +133,49 @@ export function checkItem(item: Mcq4): CheckFailure[] {
           code: "target-not-in-context",
           detail: `asks about "${targets[0]}", which never appears in the sentence it gives`,
         });
+      }
+    }
+  }
+
+  // --- a claimed root has to be IN the word ----------------------------------------------
+  //
+  // Shipped, and caught by a thirteen-year-old:
+  //
+  //   "Look at the word 'broken' — it has the root 'brak' which means 'to break'."
+  //
+  // There is no root "brak". The model invented an etymology and taught it as fact, which
+  // is the worst kind of bad item: he cannot tell it is wrong, and the thing he takes away
+  // is false. Whether a root is REAL needs a lexicon we do not have — but whether it is
+  // even present in the word does not, and an invented root usually is not. "circum-" is in
+  // "circumference" and "spect" is in "circumspect"; "brak" is nowhere in "broken".
+  {
+    const text = `${item.stem} ${item.options.join(" ")} ${item.teach}`;
+    const claims = [
+      ...text.matchAll(
+        /\b(?:root|prefix|suffix|word part)\s+['"\u2018\u2019\u201c\u201d]([a-zA-Z-]{2,20})['"\u2018\u2019\u201c\u201d]/gi,
+      ),
+    ].map((m) => m[1]);
+
+    const QUOTE = "['\"\u2018\u2019\u201c\u201d]";
+
+    for (const claim of claims) {
+      const bareClaim = claim.toLowerCase().replace(/[^a-z]/g, "");
+      if (bareClaim.length < 3) continue;
+
+      // Strip only THIS claim's own quoted occurrences before looking for it. Stripping
+      // every quoted token instead removes the target word too — "-less" really is inside
+      // "harmless", and an early version rejected that hand-authored item for it. Leaving
+      // them in is just as wrong: an invented root always finds itself in the sentence that
+      // invented it, which is how the first version passed the item it was written for.
+      const own = new RegExp(`${QUOTE}\\s*-?${claim}-?\\s*${QUOTE}`, "gi");
+      const haystack = text.replace(own, " ").toLowerCase().replace(/[^a-z]/g, "");
+
+      if (!haystack.includes(bareClaim)) {
+        failures.push({
+          code: "invented-root",
+          detail: `claims a root "${claim}" that appears in none of the words it is about`,
+        });
+        break;
       }
     }
   }
@@ -388,6 +450,22 @@ export function checkEncounter(item: Encounter): CheckFailure[] {
       });
     }
   });
+
+  // The prompt tells the model to decide the deciding DETAIL first. Eight scenes in the
+  // first batch narrated that instruction back — "The concrete detail was the rope..." —
+  // which reads as the game explaining its own homework.
+  if (/\b(the )?concrete detail\b|\bthe deciding detail\b/i.test(item.reveal)) {
+    failures.push({
+      code: "scaffolding-leak",
+      detail: "reveal narrates the prompt's instructions instead of explaining the scene",
+    });
+  }
+
+  // NOT CHECKED HERE: whether the reveal's facts actually appear in the scene. The obvious
+  // metric — how much vocabulary the reveal shares with the scene — does not separate good
+  // from bad: the hand-authored fixtures score 0.18 to 0.60 and the generated batch has a
+  // median of 0.27, so the best fixture scores below the average generated one. Grounding
+  // is a reading judgement, and it belongs to the judge.
 
   // A reveal that repeats the scene verbatim teaches nothing; it has to EXPLAIN the detail.
   if (item.scene.toLowerCase().includes(item.reveal.toLowerCase().slice(0, 40))) {

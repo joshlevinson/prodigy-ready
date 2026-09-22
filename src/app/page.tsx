@@ -2,7 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { listProfiles } from "@/server/repo/profiles";
 import { TITLE_ART } from "@/content/assets";
-import { NewProfileForm } from "./NewProfileForm";
+import { AvatarMark } from "@/components/AvatarMark";
 
 export const dynamic = "force-dynamic";
 
@@ -17,15 +17,19 @@ export default async function Home() {
       </div>
 
       <h1 className="mt-6 text-4xl font-black tracking-tight text-[var(--accent)]">ASHFALL</h1>
-      <p className="mt-1 text-[var(--text-dim)]">Choose your character.</p>
+      <p className="mt-1 text-[var(--text-dim)]">
+        {profiles.length === 0 ? "Nobody has set out yet." : "Choose your character."}
+      </p>
 
       <ul className="mt-6 flex flex-col gap-3">
         {profiles.map((p) => (
           <li key={p.id}>
             <Link href={`/map/${p.id}`}
-                  className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-5 py-4 transition hover:border-[var(--accent)] hover:bg-[var(--bg-raised)]">
+                  className="flex items-center gap-4 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-5 py-4 transition hover:border-[var(--accent)] hover:bg-[var(--bg-raised)]">
+              {/* The mark he chose at the start, so it is something he keeps seeing. */}
+              <AvatarMark avatarKey={p.avatarKey} size={44} />
               <span className="text-lg font-medium">{p.displayName}</span>
-              <span className="text-sm text-[var(--text-dim)]">
+              <span className="ml-auto text-sm text-[var(--text-dim)]">
                 Level {p.level} · {p.gold} gold
               </span>
             </Link>
@@ -34,7 +38,12 @@ export default async function Home() {
       </ul>
 
       <div className="mt-6">
-        <NewProfileForm />
+        <Link
+          href="/begin"
+          className="inline-block rounded-lg bg-[var(--accent)] px-6 py-3 font-semibold text-black"
+        >
+          {profiles.length === 0 ? "Start" : "New character"}
+        </Link>
       </div>
 
       <footer className="mt-8 text-sm text-[var(--text-dim)]">
